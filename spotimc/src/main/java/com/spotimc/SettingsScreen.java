@@ -184,6 +184,7 @@ public class SettingsScreen extends Screen {
         String t = player.title() == null ? "Belum ada lagu diputar" : player.title();
         String a = player.artist() == null ? "" : player.artist();
         if (a.isEmpty()) a = player.count() + " lagu di folder";
+        if (player.isLoading()) a = "Memuat...";
         text(Hud.fit(f, t, W - 40 - 56), x + 54, y + 8, 0xFFFFFFFF);
         text(Hud.fit(f, a, W - 40 - 56), x + 54, y + 22, 0xFFB3B3B3);
         Glass.bars(gg, x + 54, y + 42, 40, 10, player.isPlaying(), 7, 0xFFFFFF);
@@ -218,7 +219,7 @@ public class SettingsScreen extends Screen {
         trackOffset = Math.max(0, Math.min(trackOffset, Math.max(0, vis.size() - rows)));
         int ly = top + 162;
         if (vis.isEmpty()) {
-            text(player.count() == 0 ? "Taruh file .wav di .minecraft/config/spotimc/music" : "Belum ada lagu favorit",
+            text(player.count() == 0 ? "Taruh file .wav / .mp3 di .minecraft/config/spotimc/music" : "Belum ada lagu favorit",
                     x, ly + 6, 0xFFB3B3B3);
         }
         for (int r = 0; r < rows && trackOffset + r < vis.size(); r++) {

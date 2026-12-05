@@ -118,6 +118,7 @@ public final class Hud {
             title = player.title();
             sub = player.artist().isEmpty() ? (player.index() + 1) + "/" + player.count() : player.artist();
         }
+        if (player.isLoading()) sub = "Memuat...";
         if (player.error != null) sub = player.error;
 
         int maxW = w - 16;

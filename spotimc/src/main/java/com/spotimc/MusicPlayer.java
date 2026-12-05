@@ -2,6 +2,7 @@ package com.spotimc;
 
 import net.fabricmc.loader.api.FabricLoader;
 
+import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
 import javax.sound.sampled.FloatControl;
@@ -13,7 +14,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.stream.Stream;
 
-/** Pemutar .wav di config/spotimc/music/ (lirik: file .lrc bernama sama). */
+/** Pemutar .wav dan .mp3 di config/spotimc/music/ (lirik: file .lrc bernama sama). */
 public final class MusicPlayer {
     private final Path dir = FabricLoader.getInstance().getConfigDir().resolve("spotimc").resolve("music");
     private final List<Path> tracks = new ArrayList<>();
@@ -26,6 +27,14 @@ public final class MusicPlayer {
     private long sleepAt = 0;
     public String error = null;
 
+    // pemuatan mp3 di thread latar
+    private final Object lock = new Object();
+    private volatile int loadGen = 0;
+    private volatile boolean loading = false;
+    private Clip pending;
+    private int pendingGen = -1;
+    private String pendingError;
+
     public MusicPlayer() {
         reload();
     }
@@ -35,7 +44,10 @@ public final class MusicPlayer {
         try {
             Files.createDirectories(dir);
             try (Stream<Path> s = Files.list(dir)) {
-                s.filter(p -> p.getFileName().toString().toLowerCase().endsWith(".wav"))
+                s.filter(p -> {
+                            String n = p.getFileName().toString().toLowerCase();
+                            return n.endsWith(".wav") || n.endsWith(".mp3");
+                        })
                         .sorted()
                         .forEach(tracks::add);
             }
@@ -53,6 +65,7 @@ public final class MusicPlayer {
     public boolean isPaused() { return paused; }
     public boolean isLoaded() { return clip != null; }
     public boolean isPlaying() { return clip != null && !paused; }
+    public boolean isLoading() { return loading; }
 
     private static String baseName(Path p) {
         String n = p.getFileName().toString();
@@ -146,23 +159,56 @@ public final class MusicPlayer {
         if (tracks.isEmpty()) return;
         stopClip();
         index = ((i % tracks.size()) + tracks.size()) % tracks.size();
-        Path wav = tracks.get(index);
-        lyrics = Lrc.load(wav.resolveSibling(baseName(wav) + ".lrc"));
-        try {
-            clip = AudioSystem.getClip();
-            clip.open(AudioSystem.getAudioInputStream(wav.toFile()));
-            fadeStart = System.currentTimeMillis();
-            applyVolume();
-            clip.start();
-            paused = false;
-            error = null;
-        } catch (Exception e) {
-            error = "Gagal putar: " + e.getClass().getSimpleName();
-            clip = null;
+        final Path file = tracks.get(index);
+        lyrics = Lrc.load(file.resolveSibling(baseName(file) + ".lrc"));
+        error = null;
+        paused = false;
+        final int gen = ++loadGen;
+
+        if (file.getFileName().toString().toLowerCase().endsWith(".mp3")) {
+            loading = true;
+            Thread t = new Thread(() -> {
+                Clip c = null;
+                String err = null;
+                try {
+                    AudioInputStream ais = Mp3Decoder.decode(file);
+                    c = AudioSystem.getClip();
+                    c.open(ais);
+                } catch (Throwable e) {
+                    err = "Gagal putar mp3: " + e.getClass().getSimpleName();
+                    c = null;
+                }
+                synchronized (lock) {
+                    if (pending != null) pending.close();
+                    pending = c;
+                    pendingGen = gen;
+                    pendingError = err;
+                }
+            }, "spotimc-decode");
+            t.setDaemon(true);
+            t.start();
+        } else {
+            try {
+                clip = AudioSystem.getClip();
+                clip.open(AudioSystem.getAudioInputStream(file.toFile()));
+                startClip();
+            } catch (Exception e) {
+                error = "Gagal putar: " + e.getClass().getSimpleName();
+                clip = null;
+            }
         }
     }
 
+    private void startClip() {
+        fadeStart = System.currentTimeMillis();
+        applyVolume();
+        clip.start();
+        paused = false;
+        error = null;
+    }
+
     public void toggle() {
+        if (loading) return;
         if (clip == null) { play(Math.max(index, 0)); return; }
         if (paused) { clip.start(); paused = false; }
         else { clip.stop(); paused = true; }
@@ -239,6 +285,24 @@ public final class MusicPlayer {
 
     public void tick() {
         long now = System.currentTimeMillis();
+        synchronized (lock) {
+            if (pendingGen >= 0) {
+                if (pendingGen == loadGen) {
+                    loading = false;
+                    if (pending != null) {
+                        clip = pending;
+                        pending = null;
+                        startClip();
+                    } else {
+                        error = pendingError;
+                    }
+                } else if (pending != null) {
+                    pending.close();
+                    pending = null;
+                }
+                pendingGen = -1;
+            }
+        }
         if (sleepAt > 0 && now >= sleepAt) {
             sleepAt = 0;
             if (clip != null && !paused) { clip.stop(); paused = true; }
@@ -265,6 +329,8 @@ public final class MusicPlayer {
     }
 
     private void stopClip() {
+        loading = false;
+        loadGen++;
         if (clip != null) {
             clip.stop();
             clip.close();
