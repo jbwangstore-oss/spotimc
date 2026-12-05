@@ -1,9 +1,6 @@
 SpotiMC - mod Fabric untuk Minecraft 26.2
 =========================================
-BUILD (butuh JDK 25 + Gradle 9.x, atau gradle wrapper dari fabricmc.net/develop/template):
-  gradle build
-Hasil: build/libs/spotimc-1.0.0.jar  (BUKAN yang -sources)
-Taruh jar + Fabric API 26.2 di folder .minecraft/mods
-
-MUSIK: taruh file .wav di .minecraft/config/spotimc/music/
-KEY (bisa diubah di Controls > SpotiMC): J=prev  K=play/pause  L=next  H=sembunyikan HUD  ;=scan ulang folder
+MUSIK : taruh .wav di .minecraft/config/spotimc/music/   (nama "Artis - Judul.wav")
+LIRIK : file .lrc bernama sama di folder yang sama
+KEY   : U=pengaturan  J=prev  K=play/pause  L=next  H=sembunyikan HUD  ;=scan ulang
+BUILD : upload folder ini ke GitHub, ambil jar dari Actions > Artifacts

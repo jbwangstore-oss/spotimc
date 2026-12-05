@@ -4,5 +4,6 @@
   "key.spotimc.play": "Play / Pause",
   "key.spotimc.next": "Next track",
   "key.spotimc.toggle": "Show / hide player",
-  "key.spotimc.reload": "Rescan music folder"
+  "key.spotimc.reload": "Rescan music folder",
+  "key.spotimc.settings": "Open settings"
 }
