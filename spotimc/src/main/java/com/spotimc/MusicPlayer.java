@@ -10,16 +10,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.stream.Stream;
 
-/** Pemutar sederhana untuk file .wav di config/spotimc/music/ (lirik: file .lrc bernama sama) */
+/** Pemutar .wav di config/spotimc/music/ (lirik: file .lrc bernama sama). */
 public final class MusicPlayer {
     private final Path dir = FabricLoader.getInstance().getConfigDir().resolve("spotimc").resolve("music");
     private final List<Path> tracks = new ArrayList<>();
+    private final Random rnd = new Random();
     private List<Lrc.Line> lyrics = new ArrayList<>();
     private int index = -1;
     private Clip clip;
     private boolean paused = false;
+    private long fadeStart = 0;
+    private long sleepAt = 0;
     public String error = null;
 
     public MusicPlayer() {
@@ -41,6 +45,8 @@ public final class MusicPlayer {
         if (index >= tracks.size()) index = -1;
     }
 
+    // ---------- info ----------
+
     public boolean hasTracks() { return !tracks.isEmpty(); }
     public int count() { return tracks.size(); }
     public int index() { return index; }
@@ -58,7 +64,6 @@ public final class MusicPlayer {
         return (i < 0 || i >= tracks.size()) ? null : baseName(tracks.get(i));
     }
 
-    /** Nama file "Artis - Judul" dipecah; kalau tidak ada " - " artis kosong. */
     public String titleOf(int i) {
         String n = label(i);
         if (n == null) return null;
@@ -76,11 +81,12 @@ public final class MusicPlayer {
     public String title() { return titleOf(index); }
     public String artist() { return artistOf(index); }
 
-    /** Warna cover buatan dari nama lagu. */
-    public int coverRgb() {
-        String n = label(index);
-        int h = n == null ? 0x2A2A2A : Math.abs(n.hashCode());
+    public int coverRgb() { return coverRgbOf(index); }
+
+    public int coverRgbOf(int i) {
+        String n = label(i);
         if (n == null) return 0x2A2A2A;
+        int h = Math.abs(n.hashCode());
         double t = (h % 360) * Math.PI / 180.0;
         int r = (int) (110 + 100 * Math.sin(t));
         int g = (int) (110 + 100 * Math.sin(t + 2.094));
@@ -108,6 +114,34 @@ public final class MusicPlayer {
         return (cur == null || cur.isEmpty()) ? null : cur;
     }
 
+    // ---------- favorit ----------
+
+    public boolean isLiked(int i) {
+        String n = label(i);
+        return n != null && Config.likes.contains(n);
+    }
+
+    public void toggleLike(int i) {
+        String n = label(i);
+        if (n == null) return;
+        if (!Config.likes.remove(n)) Config.likes.add(n);
+        Config.save();
+    }
+
+    private boolean hasLiked() {
+        for (int i = 0; i < tracks.size(); i++) if (isLiked(i)) return true;
+        return false;
+    }
+
+    private boolean allowed(int i) {
+        return !Config.likedOnly || !hasLiked() || isLiked(i);
+    }
+
+    /** Apakah lagu i muncul di daftar (filter favorit). */
+    public boolean visibleInList(int i) { return allowed(i); }
+
+    // ---------- kontrol ----------
+
     public void play(int i) {
         if (tracks.isEmpty()) return;
         stopClip();
@@ -117,6 +151,7 @@ public final class MusicPlayer {
         try {
             clip = AudioSystem.getClip();
             clip.open(AudioSystem.getAudioInputStream(wav.toFile()));
+            fadeStart = System.currentTimeMillis();
             applyVolume();
             clip.start();
             paused = false;
@@ -133,8 +168,43 @@ public final class MusicPlayer {
         else { clip.stop(); paused = true; }
     }
 
-    public void next() { play(index + 1); }
-    public void prev() { play(index - 1); }
+    private int pick(int dir) {
+        int n = tracks.size();
+        if (n == 0) return -1;
+        if (Config.shuffle && n > 1) {
+            for (int tries = 0; tries < 50; tries++) {
+                int r = rnd.nextInt(n);
+                if (r != index && allowed(r)) return r;
+            }
+        }
+        int i = index;
+        for (int k = 0; k < n; k++) {
+            i = (((i + dir) % n) + n) % n;
+            if (allowed(i)) return i;
+        }
+        return Math.max(index, 0);
+    }
+
+    public void next() { if (hasTracks()) play(pick(1)); }
+
+    public void prev() {
+        if (!hasTracks()) return;
+        if (clip != null && positionSec() > 3) { clip.setMicrosecondPosition(0); return; }
+        play(pick(-1));
+    }
+
+    public void seekRel(int sec) {
+        if (clip == null) return;
+        long len = clip.getMicrosecondLength();
+        long p = clip.getMicrosecondPosition() + sec * 1_000_000L;
+        clip.setMicrosecondPosition(Math.max(0, Math.min(Math.max(0, len - 100_000L), p)));
+    }
+
+    public void seekFraction(double f) {
+        if (clip == null) return;
+        long len = clip.getMicrosecondLength();
+        clip.setMicrosecondPosition((long) (Math.max(0, Math.min(0.999, f)) * len));
+    }
 
     public void setVolume(int percent) {
         Config.volume = Math.max(0, Math.min(100, percent));
@@ -145,7 +215,9 @@ public final class MusicPlayer {
         try {
             if (clip != null && clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
                 FloatControl c = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
-                float v = Config.volume / 100f;
+                float k = 1f;
+                if (Config.fade) k = Math.min(1f, (System.currentTimeMillis() - fadeStart) / 1500f);
+                float v = Config.volume / 100f * k;
                 float db = v <= 0.001f ? c.getMinimum() : (float) (20.0 * Math.log10(v));
                 c.setValue(Math.max(c.getMinimum(), Math.min(c.getMaximum(), db)));
             }
@@ -153,12 +225,43 @@ public final class MusicPlayer {
         }
     }
 
-    /** Dipanggil tiap tick: lanjut ke lagu berikutnya kalau sudah habis. */
+    // ---------- sleep timer ----------
+
+    public void setSleepMinutes(int m) {
+        sleepAt = m <= 0 ? 0 : System.currentTimeMillis() + m * 60_000L;
+    }
+
+    public int sleepRemainingSec() {
+        return sleepAt == 0 ? 0 : (int) Math.max(0, (sleepAt - System.currentTimeMillis()) / 1000L);
+    }
+
+    // ---------- tick ----------
+
     public void tick() {
-        if (clip != null && !paused && !clip.isRunning()
-                && clip.getMicrosecondPosition() >= clip.getMicrosecondLength() - 50_000L) {
-            next();
+        long now = System.currentTimeMillis();
+        if (sleepAt > 0 && now >= sleepAt) {
+            sleepAt = 0;
+            if (clip != null && !paused) { clip.stop(); paused = true; }
         }
+        if (clip == null) return;
+        if (Config.fade && now - fadeStart < 1700L) applyVolume();
+
+        if (!paused && !clip.isRunning()
+                && clip.getMicrosecondPosition() >= clip.getMicrosecondLength() - 50_000L) {
+            onEnd();
+        }
+    }
+
+    private void onEnd() {
+        if (Config.repeat == 2) { play(index); return; }
+        boolean last = index >= tracks.size() - 1;
+        if (Config.repeat == 0 && !Config.shuffle && last) {
+            clip.stop();
+            clip.setMicrosecondPosition(0);
+            paused = true;
+            return;
+        }
+        next();
     }
 
     private void stopClip() {

@@ -5,5 +5,10 @@
   "key.spotimc.next": "Next track",
   "key.spotimc.toggle": "Show / hide player",
   "key.spotimc.reload": "Rescan music folder",
-  "key.spotimc.settings": "Open settings"
+  "key.spotimc.settings": "Open settings",
+  "key.spotimc.seekback": "Seek back 10s",
+  "key.spotimc.seekfwd": "Seek forward 10s",
+  "key.spotimc.voldown": "Volume down",
+  "key.spotimc.volup": "Volume up",
+  "key.spotimc.like": "Like / unlike track"
 }

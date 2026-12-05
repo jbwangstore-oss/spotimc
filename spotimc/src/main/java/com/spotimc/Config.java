@@ -7,7 +7,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.Properties;
+import java.util.Set;
 
 /** Pengaturan mod, disimpan di config/spotimc/settings.properties */
 public final class Config {
@@ -21,17 +23,33 @@ public final class Config {
             0xB4A0E6, 0xEBA0BE, 0xE6C88C, 0x5082E6, 0x14141A, 0xFFFFFF};
     public static final int RAINBOW = 9;
 
+    // gaya
     public static int tint = 0;
-    public static int radius = 8;      // 0..16
-    public static int opacity = 60;    // 10..100
-    public static int volume = 70;     // 0..100
-    public static int barWidth = 100;  // 60..200 (%)
+    public static int radius = 10;     // 0..16
+    public static int opacity = 55;    // 10..100
+    public static boolean dynamicAccent = true;
+    public static boolean animations = true;
+    public static boolean lite = false;
+
+    // tampilan
     public static boolean showCard = true;
+    public static boolean cardRight = false;
+    public static boolean compact = false;
     public static boolean showTopBar = true;
     public static boolean showLyrics = true;
     public static boolean showClock = false;
     public static boolean autoFit = true;
-    public static boolean lite = false;
+    public static int barWidth = 100;  // 60..200 (%)
+    public static boolean toast = true;
+
+    // pemutar
+    public static int volume = 70;     // 0..100
+    public static boolean shuffle = false;
+    public static int repeat = 1;      // 0 off, 1 semua, 2 satu lagu
+    public static boolean autoplay = false;
+    public static boolean fade = true;
+    public static boolean likedOnly = false;
+    public static final Set<String> likes = new LinkedHashSet<>();
 
     private static Path file() {
         return FabricLoader.getInstance().getConfigDir().resolve("spotimc").resolve("settings.properties");
@@ -45,6 +63,15 @@ public final class Config {
         opacity = clamp(opacity, 10, 100);
         volume = clamp(volume, 0, 100);
         barWidth = clamp(barWidth, 60, 200);
+        repeat = clamp(repeat, 0, 2);
+    }
+
+    private static boolean b(Properties p, String k, boolean d) {
+        return Boolean.parseBoolean(p.getProperty(k, String.valueOf(d)));
+    }
+
+    private static int i(Properties p, String k, int d) {
+        try { return Integer.parseInt(p.getProperty(k, String.valueOf(d))); } catch (NumberFormatException e) { return d; }
     }
 
     public static void load() {
@@ -53,19 +80,33 @@ public final class Config {
         Properties p = new Properties();
         try (InputStream in = Files.newInputStream(f)) {
             p.load(in);
-            tint = Integer.parseInt(p.getProperty("tint", "0"));
-            radius = Integer.parseInt(p.getProperty("radius", "8"));
-            opacity = Integer.parseInt(p.getProperty("opacity", "60"));
-            volume = Integer.parseInt(p.getProperty("volume", "70"));
-            barWidth = Integer.parseInt(p.getProperty("barWidth", "100"));
-            showCard = Boolean.parseBoolean(p.getProperty("showCard", "true"));
-            showTopBar = Boolean.parseBoolean(p.getProperty("showTopBar", "true"));
-            showLyrics = Boolean.parseBoolean(p.getProperty("showLyrics", "true"));
-            showClock = Boolean.parseBoolean(p.getProperty("showClock", "false"));
-            autoFit = Boolean.parseBoolean(p.getProperty("autoFit", "true"));
-            lite = Boolean.parseBoolean(p.getProperty("lite", "false"));
-        } catch (IOException | RuntimeException ignored) {
+        } catch (IOException | RuntimeException e) {
+            return;
         }
+        tint = i(p, "tint", tint);
+        radius = i(p, "radius", radius);
+        opacity = i(p, "opacity", opacity);
+        dynamicAccent = b(p, "dynamicAccent", dynamicAccent);
+        animations = b(p, "animations", animations);
+        lite = b(p, "lite", lite);
+        showCard = b(p, "showCard", showCard);
+        cardRight = b(p, "cardRight", cardRight);
+        compact = b(p, "compact", compact);
+        showTopBar = b(p, "showTopBar", showTopBar);
+        showLyrics = b(p, "showLyrics", showLyrics);
+        showClock = b(p, "showClock", showClock);
+        autoFit = b(p, "autoFit", autoFit);
+        barWidth = i(p, "barWidth", barWidth);
+        toast = b(p, "toast", toast);
+        volume = i(p, "volume", volume);
+        shuffle = b(p, "shuffle", shuffle);
+        repeat = i(p, "repeat", repeat);
+        autoplay = b(p, "autoplay", autoplay);
+        fade = b(p, "fade", fade);
+        likedOnly = b(p, "likedOnly", likedOnly);
+        likes.clear();
+        String l = p.getProperty("likes", "");
+        if (!l.isEmpty()) for (String s : l.split("\\|")) if (!s.isEmpty()) likes.add(s);
         clampAll();
     }
 
@@ -75,14 +116,25 @@ public final class Config {
         p.setProperty("tint", String.valueOf(tint));
         p.setProperty("radius", String.valueOf(radius));
         p.setProperty("opacity", String.valueOf(opacity));
-        p.setProperty("volume", String.valueOf(volume));
-        p.setProperty("barWidth", String.valueOf(barWidth));
+        p.setProperty("dynamicAccent", String.valueOf(dynamicAccent));
+        p.setProperty("animations", String.valueOf(animations));
+        p.setProperty("lite", String.valueOf(lite));
         p.setProperty("showCard", String.valueOf(showCard));
+        p.setProperty("cardRight", String.valueOf(cardRight));
+        p.setProperty("compact", String.valueOf(compact));
         p.setProperty("showTopBar", String.valueOf(showTopBar));
         p.setProperty("showLyrics", String.valueOf(showLyrics));
         p.setProperty("showClock", String.valueOf(showClock));
         p.setProperty("autoFit", String.valueOf(autoFit));
-        p.setProperty("lite", String.valueOf(lite));
+        p.setProperty("barWidth", String.valueOf(barWidth));
+        p.setProperty("toast", String.valueOf(toast));
+        p.setProperty("volume", String.valueOf(volume));
+        p.setProperty("shuffle", String.valueOf(shuffle));
+        p.setProperty("repeat", String.valueOf(repeat));
+        p.setProperty("autoplay", String.valueOf(autoplay));
+        p.setProperty("fade", String.valueOf(fade));
+        p.setProperty("likedOnly", String.valueOf(likedOnly));
+        p.setProperty("likes", String.join("|", likes));
         try {
             Files.createDirectories(file().getParent());
             try (OutputStream out = Files.newOutputStream(file())) {
