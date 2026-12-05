@@ -39,7 +39,6 @@ java {
     targetCompatibility = JavaVersion.VERSION_25
 }
 
-
 configurations.configureEach {
     resolutionStrategy.eachDependency { details ->
         if (details.requested.group == 'org.lwjgl' && details.requested.version.contains('-mojang-')) {
