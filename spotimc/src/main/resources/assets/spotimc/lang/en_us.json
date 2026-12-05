@@ -1,0 +1,8 @@
+{
+  "key.category.spotimc.main": "SpotiMC",
+  "key.spotimc.prev": "Previous track",
+  "key.spotimc.play": "Play / Pause",
+  "key.spotimc.next": "Next track",
+  "key.spotimc.toggle": "Show / hide player",
+  "key.spotimc.reload": "Rescan music folder"
+}

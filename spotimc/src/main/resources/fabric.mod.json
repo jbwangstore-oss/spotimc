@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "spotimc",
+  "version": "${version}",
+  "name": "SpotiMC",
+  "description": "Music player HUD bergaya Spotify dengan panel liquid glass ringan.",
+  "authors": ["You"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.spotimc.SpotiMcClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.1",
+    "minecraft": ">=26.2",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
