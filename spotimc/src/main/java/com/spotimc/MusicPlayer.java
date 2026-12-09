@@ -20,6 +20,7 @@ public final class MusicPlayer {
     private final List<Path> tracks = new ArrayList<>();
     private final Random rnd = new Random();
     private List<Lrc.Line> lyrics = new ArrayList<>();
+    private Path curFile;
     private int index = -1;
     private Clip clip;
     private boolean paused = false;
@@ -119,10 +120,31 @@ public final class MusicPlayer {
 
     public long positionMs() { return clip == null ? 0 : clip.getMicrosecondPosition() / 1000L; }
 
+    /** Posisi untuk lirik = posisi lagu + koreksi waktu dari pengaturan. */
+    public long lyricPosMs() { return positionMs() + Config.lyricOffset; }
+
+    /** Baca ulang file .lrc lagu yang sedang diputar. */
+    public void reloadLyrics() {
+        if (curFile != null) lyrics = Lrc.load(curFile.resolveSibling(baseName(curFile) + ".lrc"));
+    }
+
+    /** Daftar lagu berikutnya (urut) untuk bagian "Up next". */
+    public List<Integer> nextUp(int n) {
+        List<Integer> out = new ArrayList<>();
+        int c = tracks.size();
+        if (c == 0) return out;
+        int i = index;
+        for (int k = 0; k < c && out.size() < n; k++) {
+            i = (i + 1) % c;
+            if (i != index && allowed(i)) out.add(i);
+        }
+        return out;
+    }
+
     /** Indeks baris lirik yang sedang berjalan (-1 jika belum ada). */
     public int lyricIndex() {
         if (clip == null || lyrics.isEmpty()) return -1;
-        long ms = positionMs();
+        long ms = lyricPosMs();
         int idx = -1;
         for (int i = 0; i < lyrics.size(); i++) {
             if (lyrics.get(i).ms() <= ms) idx = i; else break;
@@ -137,7 +159,7 @@ public final class MusicPlayer {
 
     public String currentLyric() {
         if (clip == null || lyrics.isEmpty()) return null;
-        long ms = clip.getMicrosecondPosition() / 1000L;
+        long ms = lyricPosMs();
         String cur = null;
         for (Lrc.Line l : lyrics) {
             if (l.ms() <= ms) cur = l.text(); else break;
@@ -178,6 +200,7 @@ public final class MusicPlayer {
         stopClip();
         index = ((i % tracks.size()) + tracks.size()) % tracks.size();
         final Path file = tracks.get(index);
+        curFile = file;
         lyrics = Lrc.load(file.resolveSibling(baseName(file) + ".lrc"));
         error = null;
         paused = false;

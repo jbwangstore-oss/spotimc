@@ -42,27 +42,30 @@ public class SpotiMcClient implements ClientModInitializer {
         kLike     = reg("key.spotimc.like",     GLFW.GLFW_KEY_B, cat);
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-            while (kPrev.consumeClick()) player.prev();
-            while (kPlay.consumeClick()) player.toggle();
-            while (kNext.consumeClick()) player.next();
+            boolean mk = Config.musicKeys;
+            while (kPrev.consumeClick()) { if (mk) player.prev(); }
+            while (kPlay.consumeClick()) { if (mk) player.toggle(); }
+            while (kNext.consumeClick()) { if (mk) player.next(); }
             while (kToggle.consumeClick()) hud.visible = !hud.visible;
             while (kReload.consumeClick()) player.reload();
-            while (kSeekBack.consumeClick()) player.seekRel(-10);
-            while (kSeekFwd.consumeClick()) player.seekRel(10);
-            while (kVolDown.consumeClick()) { player.setVolume(Config.volume - 5); Config.save(); }
-            while (kVolUp.consumeClick()) { player.setVolume(Config.volume + 5); Config.save(); }
-            while (kLike.consumeClick()) { if (player.index() >= 0) player.toggleLike(player.index()); }
+            while (kSeekBack.consumeClick()) { if (mk) player.seekRel(-10); }
+            while (kSeekFwd.consumeClick()) { if (mk) player.seekRel(10); }
+            while (kVolDown.consumeClick()) { if (mk) { player.setVolume(Config.volume - 5); Config.save(); } }
+            while (kVolUp.consumeClick()) { if (mk) { player.setVolume(Config.volume + 5); Config.save(); } }
+            while (kLike.consumeClick()) { if (mk && player.index() >= 0) player.toggleLike(player.index()); }
             while (kSettings.consumeClick()) {
                 mc.gui.setScreen(new SettingsScreen(player, hud, List.of(
-                        "[" + key(kSettings) + "]  Buka pengaturan",
-                        "[" + key(kPrev) + "]  Lagu sebelumnya (tekan lagi di awal lagu)",
-                        "[" + key(kPlay) + "]  Play / Pause",
-                        "[" + key(kNext) + "]  Lagu berikutnya",
-                        "[" + key(kSeekBack) + "] / [" + key(kSeekFwd) + "]  Mundur / maju 10 detik",
-                        "[" + key(kVolDown) + "] / [" + key(kVolUp) + "]  Volume - / +",
-                        "[" + key(kLike) + "]  Suka / batal suka lagu ini",
-                        "[" + key(kToggle) + "]  Tampil / sembunyikan HUD",
-                        "[" + key(kReload) + "]  Scan ulang folder musik")));
+                        new String[]{"Open settings", key(kSettings)},
+                        new String[]{"Previous song", key(kPrev)},
+                        new String[]{"Play / Pause", key(kPlay)},
+                        new String[]{"Next song", key(kNext)},
+                        new String[]{"Seek back 10s", key(kSeekBack)},
+                        new String[]{"Seek forward 10s", key(kSeekFwd)},
+                        new String[]{"Volume down", key(kVolDown)},
+                        new String[]{"Volume up", key(kVolUp)},
+                        new String[]{"Like song", key(kLike)},
+                        new String[]{"Show / hide HUD", key(kToggle)},
+                        new String[]{"Rescan music folder", key(kReload)})));
             }
             if (!autoStarted && Config.autoplay && mc.player != null && player.hasTracks()) {
                 autoStarted = true;
@@ -73,6 +76,8 @@ public class SpotiMcClient implements ClientModInitializer {
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> { Config.save(); player.shutdown(); });
 
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
+                Identifier.fromNamespaceAndPath(MOD_ID, "frame"), hud::frame);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath(MOD_ID, "card"), hud::card);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,

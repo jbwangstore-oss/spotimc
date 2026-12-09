@@ -54,16 +54,20 @@ public final class Glass {
     }
 
     public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
-        panel(g, x, y, w, h, Config.radius, -1);
+        panel(g, x, y, w, h, Config.radius, -1, 0);
     }
 
     public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h, int radius) {
-        panel(g, x, y, w, h, radius, -1);
+        panel(g, x, y, w, h, radius, -1, 0);
     }
 
-    private static int bandRgb(int base, int accent, float t) {
+    public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h, int radius, int accent) {
+        panel(g, x, y, w, h, radius, accent, 0);
+    }
+
+    private static int bandRgb(int base, int accent, float t, float sheen) {
         int rgb = base;
-        if (t < 0.55f) rgb = mix(rgb, 0xFFFFFF, 0.22f * (1f - t / 0.55f));
+        if (t < 0.55f) rgb = mix(rgb, 0xFFFFFF, sheen * (1f - t / 0.55f));
         if (accent >= 0 && t > 0.45f) rgb = mix(rgb, accent, 0.28f * ((t - 0.45f) / 0.55f));
         return rgb;
     }
@@ -79,28 +83,37 @@ public final class Glass {
     }
 
     /**
-     * Panel kaca yang dioptimalkan: hanya sudut yang digambar per baris,
-     * bagian tengah digabung jadi pita (jumlah fill turun ~90%).
+     * Panel kaca yang dioptimalkan. theme: 0 liquid glass, 1 black tint, 2 frosted glass.
+     * Kualitas (Config.quality): 0 datar, 1 pita 12px, 2 pita 6px + kilau, 3 pita 3px + kilau.
      */
-    public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h, int radius, int accent) {
+    public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h, int radius, int accent, int theme) {
         int r = Math.min(radius, Math.min(w, h) / 2);
-        int base = mix(tintRgb(), 0x0E1016, 0.55f);
-        int a0 = Config.opacity * 2;
+        int base;
+        int a0;
+        float sheen;
+        if (theme == 1) {
+            base = 0x0A0A0D; a0 = 200; sheen = 0.06f; accent = -1;
+        } else if (theme == 2) {
+            base = mix(tintRgb(), 0xFFFFFF, 0.55f); a0 = Config.opacity * 2 + 30; sheen = 0.40f;
+        } else {
+            base = mix(tintRgb(), 0x0E1016, 0.55f); a0 = Config.opacity * 2; sheen = 0.22f;
+        }
+        int q = Config.quality;
 
-        if (Config.lite) {
+        if (q <= 0 || theme == 1) {
             fillRgb(g, x + 1, y, x + w - 1, y + h, a0 + 20, base);
             fillRgb(g, x, y + 1, x + w, y + h - 1, a0 + 20, base);
             fillRgb(g, x + 2, y, x + w - 2, y + 1, 140, 0xFFFFFF);
+            if (theme == 1) fillRgb(g, x + 2, y + h - 1, x + w - 2, y + h, 50, 0xFFFFFF);
             return;
         }
 
-        // sudut atas & bawah (per baris)
         for (int i = 0; i < r; i++) {
             int in = inset(i, h, r);
             float tt = i / (float) Math.max(1, h - 1);
             float tb = (h - 1 - i) / (float) Math.max(1, h - 1);
-            fillRgb(g, x + in, y + i, x + w - in, y + i + 1, bandAlpha(a0, tt), bandRgb(base, accent, tt));
-            fillRgb(g, x + in, y + h - 1 - i, x + w - in, y + h - i, bandAlpha(a0, tb), bandRgb(base, accent, tb));
+            fillRgb(g, x + in, y + i, x + w - in, y + i + 1, bandAlpha(a0, tt), bandRgb(base, accent, tt, sheen));
+            fillRgb(g, x + in, y + h - 1 - i, x + w - in, y + h - i, bandAlpha(a0, tb), bandRgb(base, accent, tb, sheen));
             int ea = i < h / 2 ? 100 : 44;
             fillRgb(g, x + in, y + i, x + in + 1, y + i + 1, ea, 0xFFFFFF);
             fillRgb(g, x + w - in - 1, y + i, x + w - in, y + i + 1, ea, 0xFFFFFF);
@@ -108,22 +121,19 @@ public final class Glass {
             fillRgb(g, x + w - in - 1, y + h - 1 - i, x + w - in, y + h - i, 44, 0xFFFFFF);
         }
 
-        // bagian tengah: pita 6px
-        final int BAND = 6;
+        final int BAND = q >= 3 ? 3 : (q == 2 ? 6 : 12);
         for (int yy = r; yy < h - r; yy += BAND) {
             int hh = Math.min(BAND, h - r - yy);
             float t = (yy + hh * 0.5f) / Math.max(1, h - 1);
-            fillRgb(g, x, y + yy, x + w, y + yy + hh, bandAlpha(a0, t), bandRgb(base, accent, t));
+            fillRgb(g, x, y + yy, x + w, y + yy + hh, bandAlpha(a0, t), bandRgb(base, accent, t, sheen));
         }
-        // tepi kiri-kanan (2 potongan)
         int mid = Math.max(r, Math.min(h - r, h / 2));
         fillRgb(g, x, y + r, x + 1, y + mid, 100, 0xFFFFFF);
         fillRgb(g, x + w - 1, y + r, x + w, y + mid, 100, 0xFFFFFF);
         fillRgb(g, x, y + mid, x + 1, y + h - r, 44, 0xFFFFFF);
         fillRgb(g, x + w - 1, y + mid, x + w, y + h - r, 44, 0xFFFFFF);
 
-        // kilau bergerak (bertingkat, 1 fill per 10px)
-        if (Config.animations) {
+        if (Config.animations && q >= 2) {
             double sweep = ((System.currentTimeMillis() % 7000L) / 7000.0) * (w + 120) - 60;
             for (int yy = r; yy < h - r; yy += 10) {
                 int hh = Math.min(10, h - r - yy);
@@ -189,7 +199,7 @@ public final class Glass {
             float t = (yy + hh * 0.5f) / s;
             g.fill(x, y + yy, x + s, y + yy + hh, fade(0xFF000000 | mix(light, dark, t)));
         }
-        if (Config.animations && !Config.lite) {
+        if (Config.animations && Config.quality >= 2) {
             double glare = ((System.currentTimeMillis() % 4500L) / 4500.0) * (s * 2.2) - s * 0.6;
             for (int yy = r; yy < s - r; yy += 12) {
                 int hh = Math.min(12, s - r - yy);
@@ -247,5 +257,69 @@ public final class Glass {
             g.fill(x0 + c, top, x0 + c + 1, top + hh, fade(color));
         }
         g.fill(x0 - 3, cy - s / 2, x0 - 1, cy + s / 2, fade(color));
+    }
+
+    // ---------- ikon tab (digambar dari fill) ----------
+
+    private static void r(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2, int c) {
+        if (x2 > x1 && y2 > y1) g.fill(x1, y1, x2, y2, fade(c));
+    }
+
+    /** 0 Playing, 1 Lyrics, 2 Style, 3 Display, 4 Layout, 5 Extra, 6 Perf, 7 Keys, 8 Advanced */
+    public static void tabIcon(GuiGraphicsExtractor g, int kind, int cx, int cy, int c) {
+        switch (kind) {
+            case 0 -> iconPlay(g, cx, cy, 9, c);
+            case 1 -> {
+                r(g, cx - 5, cy - 4, cx + 5, cy - 3, c);
+                r(g, cx - 5, cy - 1, cx + 3, cy, c);
+                r(g, cx - 5, cy + 2, cx + 5, cy + 3, c);
+            }
+            case 2 -> {
+                r(g, cx - 4, cy - 4, cx - 1, cy - 1, c);
+                r(g, cx + 1, cy - 4, cx + 4, cy - 1, c);
+                r(g, cx - 4, cy + 1, cx - 1, cy + 4, c);
+                r(g, cx + 1, cy + 1, cx + 4, cy + 4, c);
+            }
+            case 3 -> {
+                r(g, cx - 5, cy - 4, cx + 5, cy - 3, c);
+                r(g, cx - 5, cy + 2, cx + 5, cy + 3, c);
+                r(g, cx - 5, cy - 4, cx - 4, cy + 3, c);
+                r(g, cx + 4, cy - 4, cx + 5, cy + 3, c);
+                r(g, cx - 1, cy + 3, cx + 1, cy + 5, c);
+                r(g, cx - 3, cy + 5, cx + 3, cy + 6, c);
+            }
+            case 4 -> {
+                r(g, cx - 5, cy - 4, cx - 1, cy + 4, c);
+                r(g, cx + 1, cy - 4, cx + 5, cy - 1, c);
+                r(g, cx + 1, cy + 1, cx + 5, cy + 4, c);
+            }
+            case 5 -> {
+                r(g, cx - 1, cy - 5, cx + 1, cy + 5, c);
+                r(g, cx - 5, cy - 1, cx + 5, cy + 1, c);
+            }
+            case 6 -> {
+                r(g, cx - 5, cy, cx - 3, cy + 5, c);
+                r(g, cx - 1, cy - 3, cx + 1, cy + 5, c);
+                r(g, cx + 3, cy - 5, cx + 5, cy + 5, c);
+            }
+            case 7 -> {
+                r(g, cx - 5, cy - 3, cx + 5, cy - 2, c);
+                r(g, cx - 5, cy + 3, cx + 5, cy + 4, c);
+                r(g, cx - 5, cy - 3, cx - 4, cy + 4, c);
+                r(g, cx + 4, cy - 3, cx + 5, cy + 4, c);
+                r(g, cx - 3, cy - 1, cx - 2, cy, c);
+                r(g, cx, cy - 1, cx + 1, cy, c);
+                r(g, cx + 3, cy - 1, cx + 4, cy, c);
+                r(g, cx - 3, cy + 1, cx + 3, cy + 2, c);
+            }
+            default -> {
+                r(g, cx - 5, cy - 4, cx + 5, cy - 3, c);
+                r(g, cx - 2, cy - 5, cx, cy - 2, c);
+                r(g, cx - 5, cy, cx + 5, cy + 1, c);
+                r(g, cx + 2, cy - 1, cx + 4, cy + 2, c);
+                r(g, cx - 5, cy + 4, cx + 5, cy + 5, c);
+                r(g, cx - 3, cy + 3, cx - 1, cy + 6, c);
+            }
+        }
     }
 }

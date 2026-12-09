@@ -7,8 +7,8 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 /**
- * Layar atur posisi HUD. Klik elemen untuk "mengangkatnya", gerakkan mouse,
- * lalu klik lagi untuk meletakkannya. Posisi menempel ke tengah dan tepi layar.
+ * Layar atur posisi HUD. Tekan dan seret elemen, lepas untuk meletakkan.
+ * Posisi menempel ke tengah dan tepi layar.
  */
 public class LayoutScreen extends Screen {
     private final Hud hud;
@@ -56,7 +56,11 @@ public class LayoutScreen extends Screen {
         snapX = false;
         snapY = false;
 
-        // pindahkan elemen yang sedang diangkat
+        // seret: elemen mengikuti mouse selama tombol kiri ditekan, lepas = letakkan
+        if (grabbed >= 0 && !this.minecraft.mouseHandler.isLeftPressed()) {
+            grabbed = -1;
+            Config.save();
+        }
         if (grabbed >= 0) {
             int[] r = hud.rect(grabbed);
             if (r != null) {
@@ -96,7 +100,7 @@ public class LayoutScreen extends Screen {
             g.fill(x, y + h - 1, x + w, y + h, col);
             g.fill(x, y, x + 1, y + h, col);
             g.fill(x + w - 1, y, x + w, y + h, col);
-            String name = Hud.NAMES[i] + (i == grabbed ? "  (klik untuk letakkan)" : "");
+            String name = Hud.NAMES[i];
             int ty = y > 12 ? y - 10 : y + h + 2;
             g.text(f, name, x, ty, active ? 0xFFFFFFFF : 0xFFC8C8C8, true);
         }
@@ -104,10 +108,9 @@ public class LayoutScreen extends Screen {
         // panel petunjuk + tombol
         int pw = 330, px = this.width / 2 - pw / 2, py = this.height - 62;
         Glass.panel(g, px, py, pw, 56, 10);
-        String hint = grabbed >= 0 ? "Gerakkan mouse, klik untuk meletakkan"
-                : "Klik elemen untuk memindahkan";
+        String hint = "Drag to move  -  Release to drop  -  Snaps to center";
         g.text(f, hint, this.width / 2 - f.width(hint) / 2, py + 8, 0xFFFFFFFF, false);
-        String[] labels = {"Selesai", "Reset posisi", "Tengah"};
+        String[] labels = {"Done", "Reset", "Center"};
         for (int i = 0; i < 3; i++) {
             int x = bx(i) + 6, y = by(), w = 92;
             boolean hv = mx >= x && mx < x + w && my >= y && my < y + 20;
@@ -140,13 +143,6 @@ public class LayoutScreen extends Screen {
                 }
                 return true;
             }
-        }
-
-        // sedang mengangkat -> letakkan
-        if (grabbed >= 0) {
-            grabbed = -1;
-            Config.save();
-            return true;
         }
 
         // angkat elemen di bawah kursor

@@ -11,41 +11,61 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.DoubleConsumer;
+import java.util.function.IntConsumer;
 
-/** Layar pengaturan kaca beranimasi (digambar sendiri: hover, switch, slider, tab geser). */
+/**
+ * Layar pengaturan kaca: kartu pemutar di kiri, panel konten yang bisa di-scroll di kanan,
+ * tab melayang di bawah. Semua kontrol digambar sendiri (hover, switch, slider yang bisa digeser).
+ */
 public class SettingsScreen extends Screen {
-    private static final String[] TABS = {"Playing", "Lyrics", "Style", "Display", "Layout", "Extra", "Perform", "Keys"};
-    private static final int W = 400, H = 256;
+    private static final String[] TABS = {"Play", "Lyrics", "Style", "Display", "Layout", "Extra", "Perf", "Keys", "Adv"};
+    private static final String[] TITLES = {"Playing", "Lyrics", "Style", "Display", "Layout", "Extra", "Performance", "Controls", "Advanced"};
+    private static final String[] SUBS = {"Your music, queue and library", "How and where lyrics appear",
+            "Glass colors and shape", "Top bar and song display", "Move and arrange HUD elements",
+            "Player behavior and tools", "Keeps the mod light and smooth", "Keys and music hotkeys",
+            "Timing, profiles and reset"};
+    private static final String[] TINT_SHORT = {"Crystal", "Silver", "Glacier", "Sage", "Lavender",
+            "Blush", "Gold", "Sapphire", "Obsidian", "Rainbow"};
     private static int tab = 0;
     private static int lastSleep = 0;
 
-    private record Hit(int x, int y, int w, int h, DoubleConsumer fn) {}
+    private record Hit(int x, int y, int w, int h, DoubleConsumer fn, boolean drag) {}
 
     private final MusicPlayer player;
     private final Hud hud;
-    private final List<String> keyHints;
+    private final List<String[]> keys;
     private final List<Hit> hits = new ArrayList<>();
     private final Map<String, Float> anim = new HashMap<>();
 
     private GuiGraphicsExtractor gg;
     private Font f;
-    private int left, baseTop, top;
+    private int sideX, mainX, mainW, H, baseTop, top;
+    private int sideW = 124;
+    private int vx, vw, vTop, vBottom, cy;
     private int mouseX, mouseY;
-    private long openT, lastNano = System.nanoTime();
+    private long openT;
+    private long lastNano = System.nanoTime();
     private float dt = 0.016f;
     private float pillX = -1f;
-    private int trackOffset = 0;
+    private float scroll = 0f, scrollTarget = 0f;
+    private int contentH = 0;
+    private Hit dragHit = null;
 
-    public SettingsScreen(MusicPlayer player, Hud hud, List<String> keyHints) {
+    public SettingsScreen(MusicPlayer player, Hud hud, List<String[]> keys) {
         super(Component.literal("SpotiMC"));
         this.player = player;
         this.hud = hud;
-        this.keyHints = keyHints;
+        this.keys = keys;
     }
 
     @Override
     protected void init() {
-        left = (this.width - W) / 2;
+        int gap = 8;
+        mainW = Math.max(250, Math.min(372, this.width - 16 - sideW - gap));
+        int total = sideW + gap + mainW;
+        H = Math.min(262, this.height - 12);
+        sideX = (this.width - total) / 2;
+        mainX = sideX + sideW + gap;
         baseTop = (this.height - H) / 2;
         openT = System.currentTimeMillis();
         lastNano = System.nanoTime();
@@ -53,9 +73,11 @@ public class SettingsScreen extends Screen {
 
     // ---------------- util ----------------
 
+    private float sp() { return Config.menuSpeed / 100f; }
+
     private float an(String id, float target, float speed) {
         float v = anim.getOrDefault(id, target);
-        v = Config.animations ? v + (target - v) * Math.min(1f, dt * speed) : target;
+        v = Config.animations ? v + (target - v) * Math.min(1f, dt * speed * sp()) : target;
         anim.put(id, v);
         return v;
     }
@@ -77,46 +99,183 @@ public class SettingsScreen extends Screen {
         return (s / 60) + ":" + String.format("%02d", s % 60);
     }
 
-    private void button(String id, int x, int y, int w, int h, String label, boolean selected, Runnable action) {
+    private boolean vis(int h) {
+        return cy >= vTop - 1 && cy + h <= vBottom + 1;
+    }
+
+    // ---------------- komponen baris ----------------
+
+    private void section(String t) {
+        if (vis(18)) text(t.toUpperCase(), vx, cy + 8, 0xFF8A8A8A);
+        cy += 18;
+    }
+
+    private void note(String... lines) {
+        for (String l : lines) {
+            if (vis(11)) text(l, vx, cy + 1, 0xFF8A8A8A);
+            cy += 11;
+        }
+        cy += 4;
+    }
+
+    private void toggleRow(String id, String title, String desc, boolean val, Runnable flip) {
+        int h = desc == null ? 24 : 30;
+        if (vis(h)) {
+            boolean hv = hover(vx, cy, vw, h);
+            text(Hud.fit(f, title, vw - 50), vx, cy + (desc == null ? 8 : 5), hv ? 0xFFFFFFFF : 0xFFE8E8E8);
+            if (desc != null) text(Hud.fit(f, desc, vw - 50), vx, cy + 17, 0xFF8A8A8A);
+            float on = an(id, val ? 1f : 0f, 12f);
+            float hh = an(id + "h", hv ? 1f : 0f, 14f);
+            int kx0 = vx + vw - 30, ky = cy + (h - 14) / 2;
+            Glass.chip(gg, kx0, ky, 30, 14, hh, on, accentRgb());
+            int kx = kx0 + 2 + Math.round(on * 16);
+            gg.fill(kx, ky + 2, kx + 10, ky + 12, Glass.fade(0xFFFFFFFF));
+            hits.add(new Hit(vx, cy, vw, h, d -> { flip.run(); Config.save(); }, false));
+        }
+        cy += h;
+    }
+
+    private void segRow(String id, String title, String desc, String[] opts, int sel, IntConsumer set) {
+        int h = desc == null ? 26 : 32;
+        if (vis(h)) {
+            int[] ws = new int[opts.length];
+            int total = 0;
+            for (int i = 0; i < opts.length; i++) { ws[i] = f.width(opts[i]) + 12; total += ws[i]; }
+            total += (opts.length - 1) * 2;
+            int gx = vx + vw - total - 3;
+            int room = Math.max(20, gx - vx - 8);
+            text(Hud.fit(f, title, room), vx, cy + (desc == null ? 9 : 5), 0xFFE8E8E8);
+            if (desc != null) text(Hud.fit(f, desc, room), vx, cy + 17, 0xFF8A8A8A);
+            int sy = cy + (h - 16) / 2;
+            Glass.chip(gg, gx - 3, sy - 2, total + 6, 20, 0f, 0f, 0xFFFFFF);
+            int xx = gx;
+            for (int i = 0; i < opts.length; i++) {
+                final int idx = i;
+                boolean hv = hover(xx, sy, ws[i], 16);
+                float a = an(id + i, i == sel ? 1f : 0f, 14f);
+                Glass.chip(gg, xx, sy, ws[i], 16, hv ? 1f : 0f, a, 0xFFFFFF);
+                text(opts[i], xx + 6, sy + 4, a > 0.5f ? 0xFF101010 : 0xFFD8D8D8);
+                hits.add(new Hit(xx, sy, ws[i], 16, d -> { set.accept(idx); Config.save(); }, false));
+                xx += ws[i] + 2;
+            }
+        }
+        cy += h;
+    }
+
+    private void sliderRow(String id, String title, String desc, String valueText, float frac, DoubleConsumer setter) {
+        int h = desc == null ? 32 : 38;
+        if (vis(h)) {
+            text(Hud.fit(f, title, vw - 70), vx, cy + 3, 0xFFE8E8E8);
+            if (desc != null) text(Hud.fit(f, desc, vw - 70), vx, cy + 14, 0xFF8A8A8A);
+            int pw = f.width(valueText) + 10;
+            Glass.chip(gg, vx + vw - pw, cy, pw, 14, 0f, 0f, 0xFFFFFF);
+            text(valueText, vx + vw - pw + 5, cy + 3, 0xFFD0D0D0);
+            int ty = cy + h - 12;
+            float shown = an(id, frac, 18f);
+            Glass.bar(gg, vx, ty, vw, 4, shown, 0xFF000000 | accentRgb());
+            hits.add(new Hit(vx, ty - 6, vw, 16, setter, true));
+        }
+        cy += h;
+    }
+
+    private void buttonRow(String id, String title, String desc, String label, Runnable action) {
+        int h = desc == null ? 26 : 32;
+        if (vis(h)) {
+            int bw = f.width(label) + 18;
+            int bx = vx + vw - bw, by = cy + (h - 18) / 2;
+            text(Hud.fit(f, title, bx - vx - 8), vx, cy + (desc == null ? 9 : 5), 0xFFE8E8E8);
+            if (desc != null) text(Hud.fit(f, desc, bx - vx - 8), vx, cy + 17, 0xFF8A8A8A);
+            smallButton(id, bx, by, bw, 18, label, false, action);
+        }
+        cy += h;
+    }
+
+    private void twoButtonRow(String id, String title, String desc, String l1, Runnable a1, String l2, Runnable a2) {
+        int h = 32;
+        if (vis(h)) {
+            int w2 = f.width(l2) + 18, w1 = f.width(l1) + 18;
+            int b2 = vx + vw - w2, b1 = b2 - 4 - w1, by = cy + (h - 18) / 2;
+            text(Hud.fit(f, title, b1 - vx - 8), vx, cy + 5, 0xFFE8E8E8);
+            if (desc != null) text(Hud.fit(f, desc, b1 - vx - 8), vx, cy + 17, 0xFF8A8A8A);
+            smallButton(id + "a", b1, by, w1, 18, l1, false, a1);
+            smallButton(id + "b", b2, by, w2, 18, l2, false, a2);
+        }
+        cy += h;
+    }
+
+    private void stepRow(String id, String title, String desc, String value, Runnable minus, Runnable plus) {
+        int h = 32;
+        if (vis(h)) {
+            int by = cy + (h - 18) / 2;
+            int plusX = vx + vw - 24, minusX = plusX - 4 - 24 - f.width("+0.0s") - 12;
+            text(Hud.fit(f, title, minusX - vx - 8), vx, cy + 5, 0xFFE8E8E8);
+            if (desc != null) text(Hud.fit(f, desc, minusX - vx - 8), vx, cy + 17, 0xFF8A8A8A);
+            smallButton(id + "m", minusX, by, 24, 18, "-", false, minus);
+            text(value, minusX + 24 + 6, by + 5, 0xFFFFFFFF);
+            smallButton(id + "p", plusX, by, 24, 18, "+", false, plus);
+        }
+        cy += h;
+    }
+
+    private void statRow(String title, String value, int color) {
+        if (vis(22)) {
+            text(title, vx, cy + 7, 0xFFE8E8E8);
+            text(value, vx + vw - f.width(value), cy + 7, color);
+        }
+        cy += 22;
+    }
+
+    private void chipGrid(String id, String[] names, int sel, int perRow, IntConsumer set) {
+        int gap = 4;
+        int w = (vw - (perRow - 1) * gap) / perRow;
+        for (int start = 0; start < names.length; start += perRow) {
+            if (vis(24)) {
+                for (int c = 0; c < perRow && start + c < names.length; c++) {
+                    final int idx = start + c;
+                    int x = vx + c * (w + gap);
+                    smallButton(id + idx, x, cy, w, 20, names[idx], idx == sel, () -> set.accept(idx));
+                }
+            }
+            cy += 24;
+        }
+    }
+
+    private void trackRow(String id, int idx) {
+        int h = 24;
+        if (vis(h)) {
+            boolean cur = idx == player.index();
+            boolean hv = hover(vx, cy, vw, h - 2);
+            float a = an(id + "h", hv ? 1f : 0f, 14f);
+            Glass.chip(gg, vx, cy, vw, h - 2, a, cur ? 0.6f : 0f, accentRgb());
+            Glass.cover(gg, vx + 4, cy + 3, 16, player.coverRgbOf(idx), 3);
+            String t = player.titleOf(idx);
+            String ar = player.artistOf(idx);
+            text(Hud.fit(f, t, vw - 70), vx + 26, cy + 3, 0xFFFFFFFF);
+            text(Hud.fit(f, ar.isEmpty() ? "Track " + (idx + 1) : ar, vw - 70), vx + 26, cy + 12, 0xFFA0A0A0);
+            if (player.isLiked(idx)) text("<3", vx + vw - 20, cy + 8, 0xFF000000 | accentRgb());
+            hits.add(new Hit(vx, cy, vw, h - 2, d -> player.play(idx), false));
+        }
+        cy += h;
+    }
+
+    private void smallButton(String id, int x, int y, int w, int h, String label, boolean selected, Runnable action) {
         float hv = an(id + "h", hover(x, y, w, h) ? 1f : 0f, 14f);
         float on = an(id + "s", selected ? 1f : 0f, 12f);
         Glass.chip(gg, x, y, w, h, hv, on, accentRgb());
-        text(Hud.fit(f, label, w - 6), x + (w - Math.min(w - 6, f.width(label))) / 2, y + (h - 8) / 2, 0xFFFFFFFF);
-        hits.add(new Hit(x, y, w, h, v -> action.run()));
+        String s = Hud.fit(f, label, w - 6);
+        text(s, x + (w - f.width(s)) / 2, y + (h - 8) / 2, 0xFFFFFFFF);
+        hits.add(new Hit(x, y, w, h, d -> action.run(), false));
     }
 
-    /** kind: 0 prev, 1 play/pause, 2 next */
     private void iconButton(String id, int x, int y, int w, int h, int kind, Runnable action) {
         float hv = an(id + "h", hover(x, y, w, h) ? 1f : 0f, 14f);
         Glass.chip(gg, x, y, w, h, hv, kind == 1 ? 1f : 0f, accentRgb());
-        int cx = x + w / 2, cy = y + h / 2;
-        if (kind == 0) Glass.iconPrev(gg, cx, cy, 9, 0xFFFFFFFF);
-        else if (kind == 2) Glass.iconNext(gg, cx, cy, 9, 0xFFFFFFFF);
-        else if (player.isPlaying()) Glass.iconPause(gg, cx, cy, 9, 0xFFFFFFFF);
-        else Glass.iconPlay(gg, cx, cy, 10, 0xFFFFFFFF);
-        hits.add(new Hit(x, y, w, h, v -> action.run()));
-    }
-
-    private void toggle(String id, int y, String label, boolean value, Runnable flip) {
-        int rx = left + 20, rw = W - 40;
-        boolean hv = hover(rx, y - 2, rw, 18);
-        text(label, rx, y + 3, hv ? 0xFFFFFFFF : 0xFFE6E6E6);
-        float on = an(id, value ? 1f : 0f, 12f);
-        float h = an(id + "h", hv ? 1f : 0f, 14f);
-        int sx = left + W - 20 - 30;
-        Glass.chip(gg, sx, y, 30, 14, h, on, accentRgb());
-        int kx = sx + 2 + Math.round(on * 16);
-        gg.fill(kx, y + 2, kx + 10, y + 12, Glass.fade(0xFFFFFFFF));
-        hits.add(new Hit(rx, y - 2, rw, 18, v -> flip.run()));
-    }
-
-    private void slider(String id, int y, String label, String value, float frac, DoubleConsumer setter) {
-        int x = left + 20, w = W - 40;
-        text(label, x, y, 0xFFE6E6E6);
-        text(value, x + w - f.width(value), y, 0xFFB3B3B3);
-        float shown = an(id, frac, 16f);
-        Glass.bar(gg, x, y + 13, w, 4, shown, 0xFF000000 | accentRgb());
-        hits.add(new Hit(x, y + 8, w, 14, setter));
+        int cx = x + w / 2, cyy = y + h / 2;
+        if (kind == 0) Glass.iconPrev(gg, cx, cyy, 8, 0xFFFFFFFF);
+        else if (kind == 2) Glass.iconNext(gg, cx, cyy, 8, 0xFFFFFFFF);
+        else if (player.isPlaying()) Glass.iconPause(gg, cx, cyy, 8, 0xFFFFFFFF);
+        else Glass.iconPlay(gg, cx, cyy, 9, 0xFFFFFFFF);
+        hits.add(new Hit(x, y, w, h, d -> action.run(), false));
     }
 
     // ---------------- render ----------------
@@ -132,241 +291,317 @@ public class SettingsScreen extends Screen {
         mouseY = my;
         hits.clear();
 
-        float o = Config.animations ? Glass.ease((System.currentTimeMillis() - openT) / 280f) : 1f;
+        // slider yang sedang digeser
+        if (dragHit != null) {
+            if (this.minecraft.mouseHandler.isLeftPressed()) {
+                dragHit.fn().accept(Math.max(0.0, Math.min(1.0, (mx - dragHit.x()) / (double) dragHit.w())));
+            } else {
+                dragHit = null;
+                Config.save();
+            }
+        }
+
+        float o = Config.animations
+                ? Glass.ease((System.currentTimeMillis() - openT) / (280f / sp())) : 1f;
         top = baseTop + (int) ((1f - o) * 16);
 
         Glass.ALPHA = o;
         try {
             g.fill(0, 0, this.width, this.height, Glass.argb(80, 0, 0, 0));
-            Glass.panel(g, left, top, W, H, Math.max(10, Config.radius), player.title() != null ? player.coverRgb() : -1);
-
-            text("SpotiMC", left + 20, top + 14, 0xFFFFFFFF);
-            text(TABS[tab], left + 20 + f.width("SpotiMC") + 8, top + 14, 0xFFB3B3B3);
-            g.fill(left + 16, top + 28, left + W - 16, top + 29, Glass.argb(60, 255, 255, 255));
-
-            switch (tab) {
-                case 0 -> drawPlaying();
-                case 1 -> drawLyrics();
-                case 2 -> drawStyle();
-                case 3 -> drawDisplay();
-                case 4 -> drawLayout();
-                case 5 -> drawExtra();
-                case 6 -> drawPerform();
-                default -> drawKeys();
-            }
-            drawTabs();
+            drawSide();
+            drawMain();
         } finally {
             Glass.ALPHA = 1f;
         }
     }
 
-    private void drawTabs() {
-        int tw = 46, gap = 3;
-        int total = TABS.length * tw + (TABS.length - 1) * gap;
-        int x0 = left + (W - total) / 2;
-        int y = top + H - 28;
-        float target = x0 + tab * (tw + gap);
+    private void drawSide() {
+        int x = sideX, y = top, w = sideW;
+        Glass.panel(gg, x, y, w, H, Config.radius, player.title() != null ? player.coverRgb() : -1);
+
+        gg.fill(x + 10, y + 11, x + 16, y + 17, Glass.fade(0xFF000000 | accentRgb()));
+        text("SpotiMC", x + 21, y + 9, 0xFFFFFFFF);
+        text(player.isPaused() ? "Paused" : (player.isPlaying() ? "Now playing" : "Idle"), x + 21, y + 19, 0xFFB3B3B3);
+
+        int cs = w - 20;
+        Glass.cover(gg, x + 10, y + 32, cs, player.coverRgb(), 7);
+        if (Config.showLyrics && !hud.currentLyricLine().isEmpty()) hud.coverLyrics(gg, f, x + 10, y + 32, cs);
+
+        String title = player.title() != null ? player.title() : (player.hasTracks() ? "Ready to play" : "No music yet");
+        String sub = player.title() != null ? (player.artist().isEmpty() ? (player.index() + 1) + "/" + player.count() : player.artist())
+                : (player.hasTracks() ? player.count() + " songs" : "Add files to music folder");
+        if (player.isLoading()) sub = "Loading...";
+        text(Hud.fit(f, title, w - 20), x + 10, y + 142, 0xFFFFFFFF);
+        text(Hud.fit(f, sub, w - 20), x + 10, y + 153, 0xFFB3B3B3);
+
+        // seek (geser)
+        int by = y + 170;
+        float shown = an("seek", player.progress(), 18f);
+        Glass.bar(gg, x + 10, by, w - 20, 4, shown, 0xFFFFFFFF);
+        hits.add(new Hit(x + 10, by - 6, w - 20, 16, player::seekFraction, true));
+        text(fmt(player.positionSec()), x + 10, by + 8, 0xFF8A8A8A);
+        String len = fmt(player.lengthSec());
+        text(len, x + w - 10 - f.width(len), by + 8, 0xFF8A8A8A);
+
+        // volume (geser)
+        int vy = y + 192;
+        text("Vol", x + 10, vy, 0xFFB3B3B3);
+        int bx = x + 30, bw = w - 40 - 22;
+        Glass.bar(gg, bx, vy + 3, bw, 4, an("vol", Config.volume / 100f, 18f), 0xFF000000 | accentRgb());
+        hits.add(new Hit(bx, vy - 3, bw, 16, d -> player.setVolume((int) Math.round(d * 20) * 5), true));
+        String pct = Config.volume + "%";
+        text(pct, x + w - 10 - f.width(pct), vy, 0xFF8A8A8A);
+
+        // kontrol
+        int ry = y + 206;
+        iconButton("s_prev", x + 8, ry, 24, 18, 0, player::prev);
+        iconButton("s_play", x + 34, ry, 32, 18, 1, player::toggle);
+        iconButton("s_next", x + 68, ry, 24, 18, 2, player::next);
+        boolean liked = player.index() >= 0 && player.isLiked(player.index());
+        smallButton("s_like", x + 94, ry, 22, 18, "<3", liked,
+                () -> { if (player.index() >= 0) player.toggleLike(player.index()); });
+
+        if (H >= 244) {
+            boolean has = player.hasLyrics();
+            gg.fill(x + 10, y + 237, x + 15, y + 242, Glass.fade(has ? 0xFF000000 | accentRgb() : 0xFF6A6A6A));
+            text(has ? "Synced lyrics" : "No lyrics file", x + 20, y + 235, has ? 0xFFE0E0E0 : 0xFF8A8A8A);
+        }
+    }
+
+    private void drawMain() {
+        int x = mainX, y = top, w = mainW;
+        Glass.panel(gg, x, y, w, H, Math.max(10, Config.radius), -1);
+
+        // header
+        Glass.chip(gg, x + 14, y + 12, 26, 26, 0f, 0f, accentRgb());
+        Glass.tabIcon(gg, tab, x + 27, y + 25, 0xFFFFFFFF);
+        text(TITLES[tab], x + 48, y + 13, 0xFFFFFFFF);
+        text(Hud.fit(f, SUBS[tab], w - 48 - 40), x + 48, y + 25, 0xFFA0A0A0);
+        smallButton("close", x + w - 30, y + 12, 18, 18, "x", false, this::onClose);
+        gg.fill(x + 12, y + 42, x + w - 12, y + 43, Glass.argb(50, 255, 255, 255));
+
+        // area konten
+        vx = x + 16;
+        vw = w - 32;
+        vTop = y + 48;
+        vBottom = y + H - 44;
+        float maxScroll = Math.max(0, contentH - (vBottom - vTop));
+        scrollTarget = Math.max(0f, Math.min(maxScroll, scrollTarget));
+        scroll += (scrollTarget - scroll) * (Config.animations ? Math.min(1f, dt * 16f) : 1f);
+        cy = vTop - Math.round(scroll);
+
+        switch (tab) {
+            case 0 -> drawPlaying();
+            case 1 -> drawLyrics();
+            case 2 -> drawStyle();
+            case 3 -> drawDisplay();
+            case 4 -> drawLayout();
+            case 5 -> drawExtra();
+            case 6 -> drawPerf();
+            case 7 -> drawKeys();
+            default -> drawAdvanced();
+        }
+        contentH = cy + Math.round(scroll) - vTop;
+
+        // scrollbar
+        int viewH = vBottom - vTop;
+        if (contentH > viewH) {
+            int th = Math.max(16, viewH * viewH / contentH);
+            int ty = vTop + Math.round((viewH - th) * (scroll / Math.max(1f, contentH - viewH)));
+            gg.fill(x + w - 9, vTop, x + w - 7, vBottom, Glass.argb(30, 255, 255, 255));
+            gg.fill(x + w - 9, ty, x + w - 7, ty + th, Glass.argb(140, 255, 255, 255));
+        }
+
+        drawTabs(x, y, w);
+    }
+
+    private void drawTabs(int x, int y, int w) {
+        int bx = x + 10, by = y + H - 38, bw = w - 20, bh = 30;
+        Glass.panel(gg, bx, by, bw, bh, 12, -1);
+        int n = TABS.length;
+        int tw = (bw - 8) / n;
+        int x0 = bx + 4;
+        float target = x0 + tab * tw;
         if (pillX < 0) pillX = target;
-        pillX = Config.animations ? pillX + (target - pillX) * Math.min(1f, dt * 14f) : target;
-        Glass.chip(gg, Math.round(pillX), y, tw, 20, 0.25f, 1f, accentRgb());
-        for (int i = 0; i < TABS.length; i++) {
+        pillX = Config.animations ? pillX + (target - pillX) * Math.min(1f, dt * 14f * sp()) : target;
+        Glass.chip(gg, Math.round(pillX), by + 3, tw, bh - 6, 0.2f, 1f, 0xFFFFFF);
+        for (int i = 0; i < n; i++) {
             final int idx = i;
-            int x = x0 + i * (tw + gap);
-            boolean hv = hover(x, y, tw, 20);
-            String s = TABS[i];
-            text(s, x + (tw - f.width(s)) / 2, y + 6, (i == tab || hv) ? 0xFFFFFFFF : 0xFFB3B3B3);
-            hits.add(new Hit(x, y, tw, 20, v -> { tab = idx; }));
+            int tx = x0 + i * tw;
+            boolean sel = i == tab;
+            boolean hv = hover(tx, by, tw, bh);
+            int col = sel ? 0xFF101010 : (hv ? 0xFFFFFFFF : 0xFFB8B8B8);
+            Glass.tabIcon(gg, i, tx + tw / 2, by + 11, col);
+            String s = Hud.fit(f, TABS[i], tw - 1);
+            text(s, tx + (tw - f.width(s)) / 2, by + 19, col);
+            hits.add(new Hit(tx, by, tw, bh, d -> { tab = idx; scrollTarget = 0f; scroll = 0f; contentH = 0; }, false));
         }
     }
 
     // ---------------- tab: Playing ----------------
 
     private void drawPlaying() {
-        int x = left + 20, y = top + 36;
-        Glass.cover(gg, x, y, 44, player.coverRgb(), 6);
-        String t = player.title() == null ? "Belum ada lagu diputar" : player.title();
-        String a = player.artist() == null ? "" : player.artist();
-        if (a.isEmpty()) a = player.count() + " lagu di folder";
-        if (player.isLoading()) a = "Memuat...";
-        text(Hud.fit(f, t, W - 40 - 56), x + 54, y + 8, 0xFFFFFFFF);
-        text(Hud.fit(f, a, W - 40 - 56), x + 54, y + 22, 0xFFB3B3B3);
-        Glass.bars(gg, x + 54, y + 42, 40, 10, player.isPlaying(), 7, 0xFFFFFF);
+        section("Playback");
+        toggleRow("shuf", "Shuffle", "Play songs in random order", Config.shuffle, () -> Config.shuffle = !Config.shuffle);
+        segRow("rep", "Repeat", null, new String[]{"Off", "All", "One"}, Config.repeat, v -> Config.repeat = v);
+        toggleRow("liked", "Liked songs only", "Only play songs you liked", Config.likedOnly, () -> Config.likedOnly = !Config.likedOnly);
 
-        // progress (klik untuk seek)
-        text(fmt(player.positionSec()), x, top + 86, 0xFFB3B3B3);
-        String len = fmt(player.lengthSec());
-        text(len, x + W - 40 - f.width(len), top + 86, 0xFFB3B3B3);
-        float shown = an("prog", player.progress(), 16f);
-        Glass.bar(gg, x, top + 98, W - 40, 4, shown, 0xFF000000 | accentRgb());
-        hits.add(new Hit(x, top + 93, W - 40, 14, v -> player.seekFraction(v)));
-
-        int ry = top + 110;
-        iconButton("prev", x, ry, 34, 20, 0, player::prev);
-        iconButton("play", x + 38, ry, 44, 20, 1, player::toggle);
-        iconButton("next", x + 86, ry, 34, 20, 2, player::next);
-        button("shuf", x + 130, ry, 64, 20, "Shuffle", Config.shuffle, () -> { Config.shuffle = !Config.shuffle; Config.save(); });
-        String[] rep = {"Repeat off", "Repeat all", "Repeat 1"};
-        button("rep", x + 198, ry, 80, 20, rep[Config.repeat], Config.repeat != 0,
-                () -> { Config.repeat = (Config.repeat + 1) % 3; Config.save(); });
-        boolean liked = player.index() >= 0 && player.isLiked(player.index());
-        button("like", x + 282, ry, 78, 20, liked ? "Liked" : "Like", liked,
-                () -> { if (player.index() >= 0) player.toggleLike(player.index()); });
-
-        slider("vol", top + 138, "Volume", Config.volume + "%", Config.volume / 100f,
-                v -> player.setVolume((int) Math.round(v * 20) * 5));
-
-        // daftar lagu
-        List<Integer> vis = new ArrayList<>();
-        for (int i = 0; i < player.count(); i++) if (player.visibleInList(i)) vis.add(i);
-        int rows = 3;
-        trackOffset = Math.max(0, Math.min(trackOffset, Math.max(0, vis.size() - rows)));
-        int ly = top + 162;
-        if (vis.isEmpty()) {
-            text(player.count() == 0 ? "Taruh file .wav / .mp3 di .minecraft/config/spotimc/music" : "Belum ada lagu favorit",
-                    x, ly + 6, 0xFFB3B3B3);
+        List<Integer> next = player.nextUp(3);
+        if (!next.isEmpty()) {
+            section("Up next");
+            for (int i = 0; i < next.size(); i++) trackRow("up" + i, next.get(i));
         }
-        for (int r = 0; r < rows && trackOffset + r < vis.size(); r++) {
-            final int idx = vis.get(trackOffset + r);
-            int yy = ly + r * 20;
-            int rw = W - 40 - 52;
-            boolean cur = idx == player.index();
-            float hv = an("row" + r, hover(x, yy, rw, 18) ? 1f : 0f, 14f);
-            Glass.chip(gg, x, yy, rw, 18, hv, cur ? 0.7f : 0f, accentRgb());
-            String name = (idx + 1) + ". " + player.label(idx) + (player.isLiked(idx) ? "  <3" : "");
-            text(Hud.fit(f, name, rw - 10), x + 6, yy + 5, 0xFFFFFFFF);
-            hits.add(new Hit(x, yy, rw, 18, v -> player.play(idx)));
+        section("Library (" + player.count() + ")");
+        if (player.count() == 0) {
+            note("Put .wav or .mp3 files in:", ".minecraft/config/spotimc/music");
         }
-        int maxOff = Math.max(0, vis.size() - rows);
-        button("up", left + W - 20 - 44, ly, 44, 18, "^", false, () -> trackOffset = Math.max(0, trackOffset - 1));
-        button("dn", left + W - 20 - 44, ly + 20, 44, 18, "v", false, () -> trackOffset = Math.min(maxOff, trackOffset + 1));
+        for (int i = 0; i < player.count(); i++) {
+            if (player.visibleInList(i)) trackRow("lib" + i, i);
+        }
     }
 
     // ---------------- tab: Lyrics ----------------
 
     private void drawLyrics() {
-        int x = left + 20;
-        text("Gaya tampilan lirik", x, top + 36, 0xFFFFFFFF);
-        int bw = 114, gap = 9;
-        for (int i = 0; i < Config.LYRIC_STYLES.length; i++) {
-            final int idx = i;
-            int col = i % 3, row = i / 3;
-            button("ly" + i, x + col * (bw + gap), top + 50 + row * 24, bw, 20, Config.LYRIC_STYLES[i],
-                    i == Config.lyricStyle, () -> { Config.lyricStyle = idx; Config.save(); });
-        }
-        toggle("t_lyr", top + 108, "Tampilkan lirik", Config.showLyrics, () -> { Config.showLyrics = !Config.showLyrics; Config.save(); });
-        toggle("t_toast", top + 134, "Notifikasi saat lagu berganti", Config.toast, () -> { Config.toast = !Config.toast; Config.save(); });
-        text("Lirik tersinkron: taruh file .lrc dengan nama sama", x, top + 168, 0xFFB3B3B3);
-        text("dengan lagunya. Contoh: Artis - Judul.mp3 + Artis - Judul.lrc", x, top + 180, 0xFFB3B3B3);
-        text("Pindahkan lirik di tab Layout.", x, top + 192, 0xFFB3B3B3);
-        text(player.hasLyrics() ? "Lagu ini punya lirik." : "Lagu ini belum punya lirik.", x, top + 208, 0xFF000000 | accentRgb());
+        section("Style");
+        chipGrid("ly", Config.LYRIC_STYLES, Config.lyricStyle, 3, v -> { Config.lyricStyle = v; Config.save(); });
+        section("Layout");
+        sliderRow("ll", "Lines at once", "Used by the Karaoke style", String.valueOf(Config.lyricLines),
+                (Config.lyricLines - 1) / 4f, d -> Config.lyricLines = 1 + (int) Math.round(d * 4));
+        segRow("la", "Alignment", null, new String[]{"Left", "Center"}, Config.lyricAlign, v -> Config.lyricAlign = v);
+        section("Animation");
+        segRow("lap", "Appear", null, new String[]{"Word by word", "Fade", "Rise", "Typed"}, Config.lyricAppear, v -> Config.lyricAppear = v);
+        segRow("ldi", "Disappear", null, new String[]{"Float up", "Drift", "Fade"}, Config.lyricDisappear, v -> Config.lyricDisappear = v);
+        sliderRow("lsp", "Animation speed", null, String.format("%.2fx", Config.lyricSpeed / 100f),
+                (Config.lyricSpeed - 50) / 150f, d -> Config.lyricSpeed = 50 + (int) Math.round(d * 30) * 5);
+        section("Advanced");
+        toggleRow("lsh", "Show lyrics", "Synced lyrics from .lrc files", Config.showLyrics, () -> Config.showLyrics = !Config.showLyrics);
+        toggleRow("lnt", "Music notes", "Shows notes where the song has no words", Config.musicNotes, () -> Config.musicNotes = !Config.musicNotes);
+        toggleRow("lcv", "Lyrics on cover", "Big lyrics over the song card cover", Config.cardLyrics, () -> Config.cardLyrics = !Config.cardLyrics);
+        note("Lyrics: put a .lrc file with the same name as the song,", "e.g. Artist - Title.mp3 + Artist - Title.lrc");
     }
 
     // ---------------- tab: Style ----------------
 
     private void drawStyle() {
-        int x = left + 20;
-        text("Glass tint: " + Config.TINT_NAMES[Config.tint], x, top + 38, 0xFFFFFFFF);
-        int bw = 68, gap = 5;
-        for (int i = 0; i < Config.TINT_SHORT.length; i++) {
-            final int idx = i;
-            int col = i % 5, row = i / 5;
-            button("tint" + i, x + col * (bw + gap), top + 52 + row * 24, bw, 20, Config.TINT_SHORT[i],
-                    i == Config.tint, () -> { Config.tint = idx; Config.save(); });
-        }
-        slider("rad", top + 108, "Glass corner radius", Config.radius + "px", Config.radius / 16f,
-                v -> { Config.radius = (int) Math.round(v * 16); Config.save(); });
-        slider("opa", top + 134, "Glass opacity", Config.opacity + "%", (Config.opacity - 10) / 90f,
-                v -> { Config.opacity = 10 + (int) Math.round(v * 18) * 5; Config.save(); });
-        toggle("t_dyn", top + 168, "Warna aksen mengikuti cover lagu", Config.dynamicAccent,
-                () -> { Config.dynamicAccent = !Config.dynamicAccent; Config.save(); });
+        section("Glass tint");
+        chipGrid("ti", TINT_SHORT, Config.tint, 5, v -> { Config.tint = v; Config.save(); });
+        section("Shape");
+        sliderRow("rad", "Glass corner radius", null, Config.radius + "px", Config.radius / 16f,
+                d -> Config.radius = (int) Math.round(d * 16));
+        sliderRow("opa", "Glass opacity", null, Config.opacity + "%", (Config.opacity - 10) / 90f,
+                d -> Config.opacity = 10 + (int) Math.round(d * 18) * 5);
+        section("Color");
+        toggleRow("dyn", "Accent follows cover", "Highlight color changes with each song", Config.dynamicAccent,
+                () -> Config.dynamicAccent = !Config.dynamicAccent);
     }
 
     // ---------------- tab: Display ----------------
 
     private void drawDisplay() {
-        toggle("d_card", top + 42, "Tampilkan kartu lagu", Config.showCard, () -> { Config.showCard = !Config.showCard; Config.save(); });
-        toggle("d_bar", top + 68, "Tampilkan top bar", Config.showTopBar, () -> { Config.showTopBar = !Config.showTopBar; Config.save(); });
-        toggle("d_clock", top + 94, "Jam di top bar", Config.showClock, () -> { Config.showClock = !Config.showClock; Config.save(); });
-        toggle("d_fit", top + 120, "Auto fit judul", Config.autoFit, () -> { Config.autoFit = !Config.autoFit; Config.save(); });
-        slider("d_w", top + 150, "Lebar top bar (jika auto fit mati)", Config.barWidth + "%", (Config.barWidth - 60) / 140f,
-                v -> { Config.barWidth = 60 + (int) Math.round(v * 14) * 10; Config.save(); });
-        text("Gaya kartu dan posisi ada di tab Layout.", left + 20, top + 190, 0xFFB3B3B3);
+        section("Top bar");
+        toggleRow("tb", "Show top bar", "Song and lyrics at the top", Config.showTopBar, () -> Config.showTopBar = !Config.showTopBar);
+        segRow("tbs", "Top bar style", "Karaoke lyrics or just the song", new String[]{"Karaoke", "Simple"}, Config.barStyle, v -> Config.barStyle = v);
+        segRow("tbm", "Top bar model", "Floating pill or attached notch", new String[]{"Dynamic Island", "Notch"}, Config.barModel, v -> Config.barModel = v);
+        segRow("tbt", "Top bar theme", "Glass look of the top bar", new String[]{"Black tint", "Liquid Glass", "Frosted Glass"}, Config.barTheme, v -> Config.barTheme = v);
+        sliderRow("tbz", "Top bar size", null, String.format("%.2fx", Config.barSize / 100f),
+                (Config.barSize - 80) / 60f, d -> Config.barSize = 80 + (int) Math.round(d * 12) * 5);
+        toggleRow("taf", "Auto fit title", "Widens the bar so the full text is visible", Config.autoFit, () -> Config.autoFit = !Config.autoFit);
+        sliderRow("tbw", "Top bar width", "Used when auto fit is off", Config.barWidth + "%",
+                (Config.barWidth - 60) / 140f, d -> Config.barWidth = 60 + (int) Math.round(d * 14) * 10);
+        section("Info in top bar");
+        toggleRow("clk", "Clock", "Shows real-world time", Config.showClock, () -> Config.showClock = !Config.showClock);
+        toggleRow("crd", "Coordinates", "Shows X, Y, Z", Config.showCoords, () -> Config.showCoords = !Config.showCoords);
+        toggleRow("fps", "FPS", "Shows frames per second", Config.showFps, () -> Config.showFps = !Config.showFps);
+        section("Song display");
+        toggleRow("cd", "Show song card", "Cover, title, controls", Config.showCard, () -> Config.showCard = !Config.showCard);
+        chipGrid("cs", Config.CARD_STYLES, Config.cardStyle, 5, v -> { Config.cardStyle = v; Config.save(); });
+        toggleRow("ts", "Song notification", "Slides in when a new song starts", Config.toast, () -> Config.toast = !Config.toast);
     }
 
     // ---------------- tab: Layout ----------------
 
     private void drawLayout() {
-        int x = left + 20;
-        text("Gaya tampilan lagu", x, top + 36, 0xFFFFFFFF);
-        int bw = 114, gap = 9;
-        for (int i = 0; i < Config.CARD_STYLES.length; i++) {
-            final int idx = i;
-            int col = i % 3, row = i / 3;
-            button("cs" + i, x + col * (bw + gap), top + 50 + row * 24, bw, 20, Config.CARD_STYLES[i],
-                    i == Config.cardStyle, () -> { Config.cardStyle = idx; Config.save(); });
-        }
-        text("Posisi elemen HUD", x, top + 112, 0xFFFFFFFF);
-        button("lay_go", x, top + 126, 170, 22, "Pindahkan elemen HUD", true,
+        section("Positions");
+        buttonRow("lay", "Move HUD elements", "Song card, top bar, lyrics, notification", "Open",
                 () -> this.minecraft.gui.setScreen(new LayoutScreen(hud, player, this)));
-        button("lay_rs", x + 180, top + 126, 120, 22, "Reset posisi", false,
+        buttonRow("layr", "Reset positions", "Put everything back to default", "Reset",
                 () -> { Config.resetPositions(); Config.save(); });
-        text("Klik elemen (kartu, top bar, lirik, notifikasi) untuk", x, top + 162, 0xFFB3B3B3);
-        text("mengangkatnya, gerakkan mouse, lalu klik lagi untuk", x, top + 174, 0xFFB3B3B3);
-        text("meletakkan. Posisi menempel ke tengah dan tepi layar.", x, top + 186, 0xFFB3B3B3);
+        note("In the editor: press and drag an element, release to drop.",
+                "Elements snap to the center and edges of the screen.");
     }
 
     // ---------------- tab: Extra ----------------
 
     private void drawExtra() {
-        toggle("e_auto", top + 40, "Putar otomatis saat masuk dunia", Config.autoplay, () -> { Config.autoplay = !Config.autoplay; Config.save(); });
-        toggle("e_fade", top + 64, "Fade-in volume saat lagu mulai", Config.fade, () -> { Config.fade = !Config.fade; Config.save(); });
-        toggle("e_shuf", top + 88, "Acak (shuffle)", Config.shuffle, () -> { Config.shuffle = !Config.shuffle; Config.save(); });
-        toggle("e_liked", top + 112, "Hanya putar lagu favorit", Config.likedOnly, () -> { Config.likedOnly = !Config.likedOnly; Config.save(); });
-
-        int x = left + 20;
-        text("Ulangi", x, top + 148, 0xFFE6E6E6);
-        String[] rep = {"Off", "Semua", "1 lagu"};
-        for (int i = 0; i < 3; i++) {
-            final int idx = i;
-            button("er" + i, left + W - 20 - 3 * 60 - 8 + i * 64, top + 142, 60, 20, rep[i], Config.repeat == i,
-                    () -> { Config.repeat = idx; Config.save(); });
-        }
-
-        text("Sleep timer", x, top + 178, 0xFFE6E6E6);
-        int[] mins = {0, 15, 30, 60};
-        String[] names = {"Off", "15m", "30m", "60m"};
-        for (int i = 0; i < 4; i++) {
-            final int m = mins[i];
-            button("sl" + i, left + W - 20 - 4 * 46 - 12 + i * 50, top + 172, 46, 20, names[i], lastSleep == m,
-                    () -> { lastSleep = m; player.setSleepMinutes(m); });
-        }
+        section("Player");
+        toggleRow("auto", "Autoplay in world", "Starts music when you join a world", Config.autoplay, () -> Config.autoplay = !Config.autoplay);
+        toggleRow("fad", "Fade in", "Volume rises smoothly when a song starts", Config.fade, () -> Config.fade = !Config.fade);
+        section("Sleep timer");
+        segRow("slp", "Stop music after", null, new String[]{"Off", "15m", "30m", "60m"},
+                lastSleep == 15 ? 1 : lastSleep == 30 ? 2 : lastSleep == 60 ? 3 : 0, v -> {
+                    int[] m = {0, 15, 30, 60};
+                    lastSleep = m[v];
+                    player.setSleepMinutes(lastSleep);
+                });
         int rem = player.sleepRemainingSec();
-        if (rem > 0) text("Musik berhenti dalam " + fmt(rem), x, top + 200, 0xFF000000 | accentRgb());
-        else text("Musik tidak akan berhenti otomatis.", x, top + 200, 0xFFB3B3B3);
+        note(rem > 0 ? "Music stops in " + fmt(rem) : "Music will not stop automatically.");
     }
 
-    // ---------------- tab: Perform ----------------
+    // ---------------- tab: Performance ----------------
 
-    private void drawPerform() {
-        toggle("p_lite", top + 44, "Mode ringan (kaca sederhana)", Config.lite, () -> { Config.lite = !Config.lite; Config.save(); });
-        toggle("p_anim", top + 70, "Animasi", Config.animations, () -> { Config.animations = !Config.animations; Config.save(); });
-        int x = left + 20;
-        text("Mod ini tidak memakai shader blur, jadi ringan.", x, top + 112, 0xFFB3B3B3);
-        text("Kalau FPS masih turun: nyalakan mode ringan dan", x, top + 124, 0xFFB3B3B3);
-        text("matikan animasi. Panel digambar jauh lebih sederhana.", x, top + 136, 0xFFB3B3B3);
-        text("Visualizer di kartu adalah animasi simulasi,", x, top + 158, 0xFFB3B3B3);
-        text("bukan analisis audio asli.", x, top + 170, 0xFFB3B3B3);
+    private void drawPerf() {
+        section("Right now");
+        statRow("Frame rate", ((int) hud.fps()) + " FPS", 0xFF000000 | accentRgb());
+        statRow("Mod cost", String.format("%.2f ms / frame", hud.modMs()), 0xFFE0E0E0);
+        section("Mod graphics");
+        segRow("q", "Mod graphics", "Fewer glass layers and less shine = more FPS",
+                new String[]{"Ultra Low", "Low", "Medium", "High"}, Config.quality, v -> Config.quality = v);
+        toggleRow("an", "Animations", "Slides, shine, visualizer and transitions", Config.animations, () -> Config.animations = !Config.animations);
+        sliderRow("ms", "Menu animation speed", null, String.format("%.2fx", Config.menuSpeed / 100f),
+                (Config.menuSpeed - 50) / 150f, d -> Config.menuSpeed = 50 + (int) Math.round(d * 30) * 5);
+        note("No blur shader is used, so the glass stays cheap.", "The visualizer is a simulated animation.");
     }
 
-    // ---------------- tab: Keys ----------------
+    // ---------------- tab: Controls ----------------
 
     private void drawKeys() {
-        text("Ubah tombol di Options > Controls > SpotiMC", left + 20, top + 38, 0xFFB3B3B3);
-        int y = top + 56;
-        for (String s : keyHints) {
-            text(s, left + 20, y, 0xFFFFFFFF);
-            y += 13;
+        section("Keys");
+        for (String[] k : keys) {
+            if (vis(22)) {
+                text(k[0], vx, cy + 7, 0xFFE8E8E8);
+                int kw = f.width(k[1]) + 14;
+                Glass.chip(gg, vx + vw - kw, cy + 2, kw, 18, 0f, 0f, 0xFFFFFF);
+                text(k[1], vx + vw - kw + 7, cy + 7, 0xFFFFFFFF);
+            }
+            cy += 22;
         }
+        section("Options");
+        toggleRow("mk", "Music keys", "Turn all music hotkeys on or off", Config.musicKeys, () -> Config.musicKeys = !Config.musicKeys);
+        note("Change keys in Options > Controls > SpotiMC.");
+    }
+
+    // ---------------- tab: Advanced ----------------
+
+    private void drawAdvanced() {
+        section("Lyrics timing");
+        String off = String.format("%+.1fs", Config.lyricOffset / 1000f);
+        stepRow("off", "Timing offset", "Lyrics earlier (-) or later (+)", off,
+                () -> { Config.lyricOffset = Math.max(-3000, Config.lyricOffset - 100); Config.save(); },
+                () -> { Config.lyricOffset = Math.min(3000, Config.lyricOffset + 100); Config.save(); });
+        buttonRow("rl", "Find lyrics again", "Reads the .lrc file of this song once more", "Retry", player::reloadLyrics);
+        section("Profiles");
+        for (int n = 1; n <= 3; n++) {
+            final int slot = n;
+            twoButtonRow("pf" + n, "Profile " + n, Config.profileExists(n) ? "Saved" : "Empty",
+                    "Save", () -> Config.saveProfile(slot),
+                    "Load", () -> Config.loadProfile(slot));
+        }
+        section("Reset");
+        buttonRow("rs", "Reset everything", "All settings back to default (liked songs stay)", "Reset",
+                () -> { Config.resetAll(); Config.save(); });
+        buttonRow("rlk", "Clear liked songs", "Removes every like", "Clear",
+                () -> { Config.likes.clear(); Config.save(); });
     }
 
     // ---------------- input ----------------
@@ -377,11 +612,20 @@ public class SettingsScreen extends Screen {
         for (int i = hits.size() - 1; i >= 0; i--) {
             Hit h = hits.get(i);
             if (mx >= h.x() && mx < h.x() + h.w() && my >= h.y() && my < h.y() + h.h()) {
-                h.fn().accept(Math.max(0.0, Math.min(1.0, (mx - h.x()) / h.w())));
+                double frac = Math.max(0.0, Math.min(1.0, (mx - h.x()) / h.w()));
+                h.fn().accept(frac);
+                if (h.drag()) dragHit = h;
                 return true;
             }
         }
         return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double dx, double dy) {
+        float maxScroll = Math.max(0, contentH - (vBottom - vTop));
+        scrollTarget = Math.max(0f, Math.min(maxScroll, scrollTarget - (float) dy * 24f));
+        return true;
     }
 
     @Override
