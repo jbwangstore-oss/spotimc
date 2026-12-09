@@ -53,7 +53,7 @@ public class SpotiMcClient implements ClientModInitializer {
             while (kVolUp.consumeClick()) { player.setVolume(Config.volume + 5); Config.save(); }
             while (kLike.consumeClick()) { if (player.index() >= 0) player.toggleLike(player.index()); }
             while (kSettings.consumeClick()) {
-                mc.gui.setScreen(new SettingsScreen(player, List.of(
+                mc.gui.setScreen(new SettingsScreen(player, hud, List.of(
                         "[" + key(kSettings) + "]  Buka pengaturan",
                         "[" + key(kPrev) + "]  Lagu sebelumnya (tekan lagi di awal lagu)",
                         "[" + key(kPlay) + "]  Play / Pause",
@@ -77,6 +77,8 @@ public class SpotiMcClient implements ClientModInitializer {
                 Identifier.fromNamespaceAndPath(MOD_ID, "card"), hud::card);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath(MOD_ID, "top_bar"), hud::topBar);
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
+                Identifier.fromNamespaceAndPath(MOD_ID, "lyrics"), hud::lyrics);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath(MOD_ID, "toast"), hud::toast);
     }

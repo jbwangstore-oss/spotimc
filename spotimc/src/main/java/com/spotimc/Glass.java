@@ -61,74 +61,108 @@ public final class Glass {
         panel(g, x, y, w, h, radius, -1);
     }
 
-    /** Panel kaca. accent >= 0 memberi rona warna di bagian bawah (mis. warna cover). */
+    private static int bandRgb(int base, int accent, float t) {
+        int rgb = base;
+        if (t < 0.55f) rgb = mix(rgb, 0xFFFFFF, 0.22f * (1f - t / 0.55f));
+        if (accent >= 0 && t > 0.45f) rgb = mix(rgb, accent, 0.28f * ((t - 0.45f) / 0.55f));
+        return rgb;
+    }
+
+    private static int bandAlpha(int a0, float t) {
+        int a = a0 + (int) (40 * t);
+        if (t < 0.55f) a += (int) (22 * (1f - t / 0.55f));
+        return a;
+    }
+
+    public static void fillRgb(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2, int a, int rgb) {
+        if (x2 > x1 && y2 > y1) g.fill(x1, y1, x2, y2, argb(a, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255));
+    }
+
+    /**
+     * Panel kaca yang dioptimalkan: hanya sudut yang digambar per baris,
+     * bagian tengah digabung jadi pita (jumlah fill turun ~90%).
+     */
     public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h, int radius, int accent) {
         int r = Math.min(radius, Math.min(w, h) / 2);
         int base = mix(tintRgb(), 0x0E1016, 0.55f);
-        int br = base >> 16 & 255, bg = base >> 8 & 255, bb = base & 255;
         int a0 = Config.opacity * 2;
 
         if (Config.lite) {
-            g.fill(x + 1, y, x + w - 1, y + h, argb(a0 + 20, br, bg, bb));
-            g.fill(x, y + 1, x + w, y + h - 1, argb(a0 + 20, br, bg, bb));
-            g.fill(x + 2, y, x + w - 2, y + 1, argb(140, 255, 255, 255));
+            fillRgb(g, x + 1, y, x + w - 1, y + h, a0 + 20, base);
+            fillRgb(g, x, y + 1, x + w, y + h - 1, a0 + 20, base);
+            fillRgb(g, x + 2, y, x + w - 2, y + 1, 140, 0xFFFFFF);
             return;
         }
 
-        long now = System.currentTimeMillis();
-        boolean anim = Config.animations;
-        double sweep = ((now % 7000L) / 7000.0) * (w + 120) - 60;
-        int ar = accent >= 0 ? accent >> 16 & 255 : 0;
-        int ag = accent >= 0 ? accent >> 8 & 255 : 0;
-        int ab = accent >= 0 ? accent & 255 : 0;
-
-        for (int i = 0; i < h; i++) {
+        // sudut atas & bawah (per baris)
+        for (int i = 0; i < r; i++) {
             int in = inset(i, h, r);
-            int x1 = x + in, x2 = x + w - in, yy = y + i;
-            float t = i / (float) Math.max(1, h - 1);
-
-            g.fill(x1, yy, x2, yy + 1, argb(a0 + (int) (40 * t), br, bg, bb));
-            if (t < 0.55f) {
-                g.fill(x1, yy, x2, yy + 1, argb((int) (54 * (1f - t / 0.55f)), 255, 255, 255));
-            }
-            if (accent >= 0 && t > 0.45f) {
-                g.fill(x1, yy, x2, yy + 1, argb((int) (60 * ((t - 0.45f) / 0.55f)), ar, ag, ab));
-            }
-            if (anim) {
-                double c = sweep - i * 0.8;
-                int b1 = Math.max(x1 + 1, x + (int) (c - 12));
-                int b2 = Math.min(x2 - 1, x + (int) (c + 12));
-                if (b2 > b1) g.fill(b1, yy, b2, yy + 1, argb(16, 255, 255, 255));
-                int c1 = Math.max(x1 + 1, x + (int) (c - 4));
-                int c2 = Math.min(x2 - 1, x + (int) (c + 4));
-                if (c2 > c1) g.fill(c1, yy, c2, yy + 1, argb(18, 255, 255, 255));
-            }
-            int edge = argb(i < h / 2 ? 100 : 44, 255, 255, 255);
-            g.fill(x1, yy, x1 + 1, yy + 1, edge);
-            g.fill(x2 - 1, yy, x2, yy + 1, edge);
+            float tt = i / (float) Math.max(1, h - 1);
+            float tb = (h - 1 - i) / (float) Math.max(1, h - 1);
+            fillRgb(g, x + in, y + i, x + w - in, y + i + 1, bandAlpha(a0, tt), bandRgb(base, accent, tt));
+            fillRgb(g, x + in, y + h - 1 - i, x + w - in, y + h - i, bandAlpha(a0, tb), bandRgb(base, accent, tb));
+            int ea = i < h / 2 ? 100 : 44;
+            fillRgb(g, x + in, y + i, x + in + 1, y + i + 1, ea, 0xFFFFFF);
+            fillRgb(g, x + w - in - 1, y + i, x + w - in, y + i + 1, ea, 0xFFFFFF);
+            fillRgb(g, x + in, y + h - 1 - i, x + in + 1, y + h - i, 44, 0xFFFFFF);
+            fillRgb(g, x + w - in - 1, y + h - 1 - i, x + w - in, y + h - i, 44, 0xFFFFFF);
         }
-        g.fill(x + r, y, x + w - r, y + 1, argb(170, 255, 255, 255));
-        g.fill(x + r + 1, y + 1, x + w - r - 1, y + 2, argb(40, 255, 255, 255));
-        g.fill(x + r, y + h - 1, x + w - r, y + h, argb(56, 255, 255, 255));
+
+        // bagian tengah: pita 6px
+        final int BAND = 6;
+        for (int yy = r; yy < h - r; yy += BAND) {
+            int hh = Math.min(BAND, h - r - yy);
+            float t = (yy + hh * 0.5f) / Math.max(1, h - 1);
+            fillRgb(g, x, y + yy, x + w, y + yy + hh, bandAlpha(a0, t), bandRgb(base, accent, t));
+        }
+        // tepi kiri-kanan (2 potongan)
+        int mid = Math.max(r, Math.min(h - r, h / 2));
+        fillRgb(g, x, y + r, x + 1, y + mid, 100, 0xFFFFFF);
+        fillRgb(g, x + w - 1, y + r, x + w, y + mid, 100, 0xFFFFFF);
+        fillRgb(g, x, y + mid, x + 1, y + h - r, 44, 0xFFFFFF);
+        fillRgb(g, x + w - 1, y + mid, x + w, y + h - r, 44, 0xFFFFFF);
+
+        // kilau bergerak (bertingkat, 1 fill per 10px)
+        if (Config.animations) {
+            double sweep = ((System.currentTimeMillis() % 7000L) / 7000.0) * (w + 120) - 60;
+            for (int yy = r; yy < h - r; yy += 10) {
+                int hh = Math.min(10, h - r - yy);
+                double c = sweep - (yy + 5) * 0.8;
+                int b1 = Math.max(x + 2, x + (int) (c - 12));
+                int b2 = Math.min(x + w - 2, x + (int) (c + 12));
+                fillRgb(g, b1, y + yy, b2, y + yy + hh, 20, 0xFFFFFF);
+            }
+        }
+
+        fillRgb(g, x + r, y, x + w - r, y + 1, 170, 0xFFFFFF);
+        fillRgb(g, x + r + 1, y + 1, x + w - r - 1, y + 2, 40, 0xFFFFFF);
+        fillRgb(g, x + r, y + h - 1, x + w - r, y + h, 56, 0xFFFFFF);
     }
 
-    /** Chip / tombol kecil bergaya kaca. hover & on bernilai 0..1. */
+    /** Chip / tombol kecil (ringan: ~12 fill). hover & on bernilai 0..1. */
     public static void chip(GuiGraphicsExtractor g, int x, int y, int w, int h, float hover, float on, int accent) {
-        int r = Math.min(5, Math.min(w, h) / 2);
-        for (int i = 0; i < h; i++) {
-            int in = inset(i, h, r);
-            int x1 = x + in, x2 = x + w - in, yy = y + i;
-            float t = i / (float) Math.max(1, h - 1);
-            g.fill(x1, yy, x2, yy + 1, argb((int) (22 + 34 * hover + 14 * (1 - t)), 255, 255, 255));
-            if (on > 0.01f) {
-                g.fill(x1, yy, x2, yy + 1, argb((int) (120 * on), accent >> 16 & 255, accent >> 8 & 255, accent & 255));
-            }
-            int edge = argb((int) (50 + 60 * hover), 255, 255, 255);
-            g.fill(x1, yy, x1 + 1, yy + 1, edge);
-            g.fill(x2 - 1, yy, x2, yy + 1, edge);
+        int r = Math.min(3, Math.min(w, h) / 2);
+        int a = (int) (22 + 34 * hover);
+        int rgb = 0xFFFFFF;
+        if (on > 0.01f) {
+            rgb = mix(0xFFFFFF, accent & 0xFFFFFF, on);
+            a = Math.min(255, a + (int) (120 * on));
         }
-        g.fill(x + r, y, x + w - r, y + 1, argb((int) (90 + 80 * hover), 255, 255, 255));
-        g.fill(x + r, y + h - 1, x + w - r, y + h, argb(30, 255, 255, 255));
+        int ea = (int) (50 + 60 * hover);
+        for (int i = 0; i < r; i++) {
+            int in = inset(i, h, r);
+            fillRgb(g, x + in, y + i, x + w - in, y + i + 1, a, rgb);
+            fillRgb(g, x + in, y + h - 1 - i, x + w - in, y + h - i, a, rgb);
+            fillRgb(g, x + in, y + i, x + in + 1, y + i + 1, ea, 0xFFFFFF);
+            fillRgb(g, x + w - in - 1, y + i, x + w - in, y + i + 1, ea, 0xFFFFFF);
+            fillRgb(g, x + in, y + h - 1 - i, x + in + 1, y + h - i, ea, 0xFFFFFF);
+            fillRgb(g, x + w - in - 1, y + h - 1 - i, x + w - in, y + h - i, ea, 0xFFFFFF);
+        }
+        fillRgb(g, x, y + r, x + w, y + h - r, a, rgb);
+        fillRgb(g, x, y + r, x + 1, y + h - r, ea, 0xFFFFFF);
+        fillRgb(g, x + w - 1, y + r, x + w, y + h - r, ea, 0xFFFFFF);
+        fillRgb(g, x + r, y, x + w - r, y + 1, (int) (90 + 80 * hover), 0xFFFFFF);
+        fillRgb(g, x + r, y + h - 1, x + w - r, y + h, 30, 0xFFFFFF);
     }
 
     /** Bar progress / slider tipis dengan titik penanda. */
@@ -139,24 +173,33 @@ public final class Glass {
         g.fill(x + filled - 2, y - 2, x + filled + 3, y + hgt + 2, argb(255, 255, 255, 255));
     }
 
-    /** Cover buatan: gradasi + sudut membulat + kilau diagonal bergerak. */
+    /** Cover buatan (ringan): pita gradasi 4px + sudut membulat + kilau bertingkat. */
     public static void cover(GuiGraphicsExtractor g, int x, int y, int s, int rgb, int radius) {
+        int r = Math.min(radius, s / 2);
         int light = mix(rgb, 0xFFFFFF, 0.28f);
         int dark = mix(rgb, 0x000000, 0.50f);
-        double glare = ((System.currentTimeMillis() % 4500L) / 4500.0) * (s * 2.2) - s * 0.6;
-        boolean anim = Config.animations;
-        for (int i = 0; i < s; i++) {
-            int in = inset(i, s, radius);
-            int x1 = x + in, x2 = x + s - in;
-            g.fill(x1, y + i, x2, y + i + 1, fade(0xFF000000 | mix(light, dark, i / (float) s)));
-            if (anim) {
-                double c = glare - i;
-                int b1 = Math.max(x1, x + (int) (c - 10));
-                int b2 = Math.min(x2, x + (int) (c + 10));
-                if (b2 > b1) g.fill(b1, y + i, b2, y + i + 1, argb(46, 255, 255, 255));
+        for (int i = 0; i < r; i++) {
+            int in = inset(i, s, r);
+            float tt = i / (float) s, tb = (s - 1 - i) / (float) s;
+            g.fill(x + in, y + i, x + s - in, y + i + 1, fade(0xFF000000 | mix(light, dark, tt)));
+            g.fill(x + in, y + s - 1 - i, x + s - in, y + s - i, fade(0xFF000000 | mix(light, dark, tb)));
+        }
+        for (int yy = r; yy < s - r; yy += 4) {
+            int hh = Math.min(4, s - r - yy);
+            float t = (yy + hh * 0.5f) / s;
+            g.fill(x, y + yy, x + s, y + yy + hh, fade(0xFF000000 | mix(light, dark, t)));
+        }
+        if (Config.animations && !Config.lite) {
+            double glare = ((System.currentTimeMillis() % 4500L) / 4500.0) * (s * 2.2) - s * 0.6;
+            for (int yy = r; yy < s - r; yy += 12) {
+                int hh = Math.min(12, s - r - yy);
+                double c = glare - yy - 6;
+                int b1 = Math.max(x, x + (int) (c - 10));
+                int b2 = Math.min(x + s, x + (int) (c + 10));
+                if (b2 > b1) g.fill(b1, y + yy, b2, y + yy + hh, argb(46, 255, 255, 255));
             }
         }
-        g.fill(x + radius, y, x + s - radius, y + 1, argb(120, 255, 255, 255));
+        g.fill(x + r, y, x + s - r, y + 1, argb(120, 255, 255, 255));
     }
 
     /** Visualizer buatan (simulasi, bukan analisis audio asli). */

@@ -33,8 +33,13 @@ public final class Config {
 
     // tampilan
     public static boolean showCard = true;
-    public static boolean cardRight = false;
-    public static boolean compact = false;
+    public static int cardStyle = 0;   // 0 penuh, 1 ringkas, 2 pill mini, 3 vinyl, 4 minimal
+    public static int lyricStyle = 1;  // 0 di top bar, 1 pill, 2 subtitle, 3 karaoke, 4 neon, 5 typewriter
+    // posisi elemen HUD dalam permil (0..1000): 0 kartu, 1 top bar, 2 lirik, 3 notifikasi
+    public static final int[] posX = {0, 500, 500, 1000};
+    public static final int[] posY = {0, 0, 800, 0};
+    public static final String[] CARD_STYLES = {"Kartu penuh", "Ringkas", "Pill mini", "Vinyl", "Minimal"};
+    public static final String[] LYRIC_STYLES = {"Di top bar", "Pill", "Subtitle", "Karaoke", "Neon", "Typewriter"};
     public static boolean showTopBar = true;
     public static boolean showLyrics = true;
     public static boolean showClock = false;
@@ -57,6 +62,12 @@ public final class Config {
 
     private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
 
+    public static void resetPositions() {
+        int[] dx = {0, 500, 500, 1000};
+        int[] dy = {0, 0, 800, 0};
+        for (int k = 0; k < 4; k++) { posX[k] = dx[k]; posY[k] = dy[k]; }
+    }
+
     public static void clampAll() {
         tint = clamp(tint, 0, TINT_NAMES.length - 1);
         radius = clamp(radius, 0, 16);
@@ -64,6 +75,12 @@ public final class Config {
         volume = clamp(volume, 0, 100);
         barWidth = clamp(barWidth, 60, 200);
         repeat = clamp(repeat, 0, 2);
+        cardStyle = clamp(cardStyle, 0, CARD_STYLES.length - 1);
+        lyricStyle = clamp(lyricStyle, 0, LYRIC_STYLES.length - 1);
+        for (int k = 0; k < 4; k++) {
+            posX[k] = clamp(posX[k], 0, 1000);
+            posY[k] = clamp(posY[k], 0, 1000);
+        }
     }
 
     private static boolean b(Properties p, String k, boolean d) {
@@ -90,8 +107,12 @@ public final class Config {
         animations = b(p, "animations", animations);
         lite = b(p, "lite", lite);
         showCard = b(p, "showCard", showCard);
-        cardRight = b(p, "cardRight", cardRight);
-        compact = b(p, "compact", compact);
+        cardStyle = i(p, "cardStyle", cardStyle);
+        lyricStyle = i(p, "lyricStyle", lyricStyle);
+        for (int k = 0; k < 4; k++) {
+            posX[k] = i(p, "posX" + k, posX[k]);
+            posY[k] = i(p, "posY" + k, posY[k]);
+        }
         showTopBar = b(p, "showTopBar", showTopBar);
         showLyrics = b(p, "showLyrics", showLyrics);
         showClock = b(p, "showClock", showClock);
@@ -120,8 +141,12 @@ public final class Config {
         p.setProperty("animations", String.valueOf(animations));
         p.setProperty("lite", String.valueOf(lite));
         p.setProperty("showCard", String.valueOf(showCard));
-        p.setProperty("cardRight", String.valueOf(cardRight));
-        p.setProperty("compact", String.valueOf(compact));
+        p.setProperty("cardStyle", String.valueOf(cardStyle));
+        p.setProperty("lyricStyle", String.valueOf(lyricStyle));
+        for (int k = 0; k < 4; k++) {
+            p.setProperty("posX" + k, String.valueOf(posX[k]));
+            p.setProperty("posY" + k, String.valueOf(posY[k]));
+        }
         p.setProperty("showTopBar", String.valueOf(showTopBar));
         p.setProperty("showLyrics", String.valueOf(showLyrics));
         p.setProperty("showClock", String.valueOf(showClock));

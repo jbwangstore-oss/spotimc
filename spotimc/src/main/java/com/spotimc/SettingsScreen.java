@@ -14,7 +14,7 @@ import java.util.function.DoubleConsumer;
 
 /** Layar pengaturan kaca beranimasi (digambar sendiri: hover, switch, slider, tab geser). */
 public class SettingsScreen extends Screen {
-    private static final String[] TABS = {"Playing", "Lyrics", "Style", "Display", "Extra", "Perform", "Keys"};
+    private static final String[] TABS = {"Playing", "Lyrics", "Style", "Display", "Layout", "Extra", "Perform", "Keys"};
     private static final int W = 400, H = 256;
     private static int tab = 0;
     private static int lastSleep = 0;
@@ -22,6 +22,7 @@ public class SettingsScreen extends Screen {
     private record Hit(int x, int y, int w, int h, DoubleConsumer fn) {}
 
     private final MusicPlayer player;
+    private final Hud hud;
     private final List<String> keyHints;
     private final List<Hit> hits = new ArrayList<>();
     private final Map<String, Float> anim = new HashMap<>();
@@ -35,9 +36,10 @@ public class SettingsScreen extends Screen {
     private float pillX = -1f;
     private int trackOffset = 0;
 
-    public SettingsScreen(MusicPlayer player, List<String> keyHints) {
+    public SettingsScreen(MusicPlayer player, Hud hud, List<String> keyHints) {
         super(Component.literal("SpotiMC"));
         this.player = player;
+        this.hud = hud;
         this.keyHints = keyHints;
     }
 
@@ -147,8 +149,9 @@ public class SettingsScreen extends Screen {
                 case 1 -> drawLyrics();
                 case 2 -> drawStyle();
                 case 3 -> drawDisplay();
-                case 4 -> drawExtra();
-                case 5 -> drawPerform();
+                case 4 -> drawLayout();
+                case 5 -> drawExtra();
+                case 6 -> drawPerform();
                 default -> drawKeys();
             }
             drawTabs();
@@ -158,7 +161,7 @@ public class SettingsScreen extends Screen {
     }
 
     private void drawTabs() {
-        int tw = 50, gap = 3;
+        int tw = 46, gap = 3;
         int total = TABS.length * tw + (TABS.length - 1) * gap;
         int x0 = left + (W - total) / 2;
         int y = top + H - 28;
@@ -241,14 +244,21 @@ public class SettingsScreen extends Screen {
     // ---------------- tab: Lyrics ----------------
 
     private void drawLyrics() {
-        toggle("t_lyr", top + 44, "Tampilkan lirik di top bar", Config.showLyrics, () -> { Config.showLyrics = !Config.showLyrics; Config.save(); });
-        toggle("t_bar", top + 70, "Tampilkan top bar", Config.showTopBar, () -> { Config.showTopBar = !Config.showTopBar; Config.save(); });
-        toggle("t_toast", top + 96, "Notifikasi saat lagu berganti", Config.toast, () -> { Config.toast = !Config.toast; Config.save(); });
         int x = left + 20;
-        text("Lirik tersinkron: taruh file .lrc dengan nama sama", x, top + 134, 0xFFB3B3B3);
-        text("dengan lagunya, di folder musik.", x, top + 146, 0xFFB3B3B3);
-        text("Contoh: Artis - Judul.wav  +  Artis - Judul.lrc", x, top + 158, 0xFFB3B3B3);
-        text(player.hasLyrics() ? "Lagu ini punya lirik." : "Lagu ini belum punya lirik.", x, top + 180, 0xFF000000 | accentRgb());
+        text("Gaya tampilan lirik", x, top + 36, 0xFFFFFFFF);
+        int bw = 114, gap = 9;
+        for (int i = 0; i < Config.LYRIC_STYLES.length; i++) {
+            final int idx = i;
+            int col = i % 3, row = i / 3;
+            button("ly" + i, x + col * (bw + gap), top + 50 + row * 24, bw, 20, Config.LYRIC_STYLES[i],
+                    i == Config.lyricStyle, () -> { Config.lyricStyle = idx; Config.save(); });
+        }
+        toggle("t_lyr", top + 108, "Tampilkan lirik", Config.showLyrics, () -> { Config.showLyrics = !Config.showLyrics; Config.save(); });
+        toggle("t_toast", top + 134, "Notifikasi saat lagu berganti", Config.toast, () -> { Config.toast = !Config.toast; Config.save(); });
+        text("Lirik tersinkron: taruh file .lrc dengan nama sama", x, top + 168, 0xFFB3B3B3);
+        text("dengan lagunya. Contoh: Artis - Judul.mp3 + Artis - Judul.lrc", x, top + 180, 0xFFB3B3B3);
+        text("Pindahkan lirik di tab Layout.", x, top + 192, 0xFFB3B3B3);
+        text(player.hasLyrics() ? "Lagu ini punya lirik." : "Lagu ini belum punya lirik.", x, top + 208, 0xFF000000 | accentRgb());
     }
 
     // ---------------- tab: Style ----------------
@@ -274,14 +284,35 @@ public class SettingsScreen extends Screen {
     // ---------------- tab: Display ----------------
 
     private void drawDisplay() {
-        toggle("d_card", top + 40, "Kartu pemutar", Config.showCard, () -> { Config.showCard = !Config.showCard; Config.save(); });
-        toggle("d_right", top + 64, "Kartu di sisi kanan", Config.cardRight, () -> { Config.cardRight = !Config.cardRight; Config.save(); });
-        toggle("d_comp", top + 88, "Kartu mode ringkas", Config.compact, () -> { Config.compact = !Config.compact; Config.save(); });
-        toggle("d_bar", top + 112, "Top bar", Config.showTopBar, () -> { Config.showTopBar = !Config.showTopBar; Config.save(); });
-        toggle("d_clock", top + 136, "Jam di top bar", Config.showClock, () -> { Config.showClock = !Config.showClock; Config.save(); });
-        toggle("d_fit", top + 160, "Auto fit judul", Config.autoFit, () -> { Config.autoFit = !Config.autoFit; Config.save(); });
-        slider("d_w", top + 186, "Lebar top bar (jika auto fit mati)", Config.barWidth + "%", (Config.barWidth - 60) / 140f,
+        toggle("d_card", top + 42, "Tampilkan kartu lagu", Config.showCard, () -> { Config.showCard = !Config.showCard; Config.save(); });
+        toggle("d_bar", top + 68, "Tampilkan top bar", Config.showTopBar, () -> { Config.showTopBar = !Config.showTopBar; Config.save(); });
+        toggle("d_clock", top + 94, "Jam di top bar", Config.showClock, () -> { Config.showClock = !Config.showClock; Config.save(); });
+        toggle("d_fit", top + 120, "Auto fit judul", Config.autoFit, () -> { Config.autoFit = !Config.autoFit; Config.save(); });
+        slider("d_w", top + 150, "Lebar top bar (jika auto fit mati)", Config.barWidth + "%", (Config.barWidth - 60) / 140f,
                 v -> { Config.barWidth = 60 + (int) Math.round(v * 14) * 10; Config.save(); });
+        text("Gaya kartu dan posisi ada di tab Layout.", left + 20, top + 190, 0xFFB3B3B3);
+    }
+
+    // ---------------- tab: Layout ----------------
+
+    private void drawLayout() {
+        int x = left + 20;
+        text("Gaya tampilan lagu", x, top + 36, 0xFFFFFFFF);
+        int bw = 114, gap = 9;
+        for (int i = 0; i < Config.CARD_STYLES.length; i++) {
+            final int idx = i;
+            int col = i % 3, row = i / 3;
+            button("cs" + i, x + col * (bw + gap), top + 50 + row * 24, bw, 20, Config.CARD_STYLES[i],
+                    i == Config.cardStyle, () -> { Config.cardStyle = idx; Config.save(); });
+        }
+        text("Posisi elemen HUD", x, top + 112, 0xFFFFFFFF);
+        button("lay_go", x, top + 126, 170, 22, "Pindahkan elemen HUD", true,
+                () -> this.minecraft.gui.setScreen(new LayoutScreen(hud, player, this)));
+        button("lay_rs", x + 180, top + 126, 120, 22, "Reset posisi", false,
+                () -> { Config.resetPositions(); Config.save(); });
+        text("Klik elemen (kartu, top bar, lirik, notifikasi) untuk", x, top + 162, 0xFFB3B3B3);
+        text("mengangkatnya, gerakkan mouse, lalu klik lagi untuk", x, top + 174, 0xFFB3B3B3);
+        text("meletakkan. Posisi menempel ke tengah dan tepi layar.", x, top + 186, 0xFFB3B3B3);
     }
 
     // ---------------- tab: Extra ----------------

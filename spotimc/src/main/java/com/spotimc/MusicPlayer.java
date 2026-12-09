@@ -117,6 +117,24 @@ public final class MusicPlayer {
 
     public boolean hasLyrics() { return !lyrics.isEmpty(); }
 
+    public long positionMs() { return clip == null ? 0 : clip.getMicrosecondPosition() / 1000L; }
+
+    /** Indeks baris lirik yang sedang berjalan (-1 jika belum ada). */
+    public int lyricIndex() {
+        if (clip == null || lyrics.isEmpty()) return -1;
+        long ms = positionMs();
+        int idx = -1;
+        for (int i = 0; i < lyrics.size(); i++) {
+            if (lyrics.get(i).ms() <= ms) idx = i; else break;
+        }
+        return idx;
+    }
+
+    public String lyricText(int i) { return (i < 0 || i >= lyrics.size()) ? "" : lyrics.get(i).text(); }
+    public long lyricStart(int i) { return (i < 0 || i >= lyrics.size()) ? 0 : lyrics.get(i).ms(); }
+    public long lyricEnd(int i) { return i + 1 < lyrics.size() ? lyrics.get(i + 1).ms() : lyricStart(i) + 4000L; }
+    public int lyricCount() { return lyrics.size(); }
+
     public String currentLyric() {
         if (clip == null || lyrics.isEmpty()) return null;
         long ms = clip.getMicrosecondPosition() / 1000L;
